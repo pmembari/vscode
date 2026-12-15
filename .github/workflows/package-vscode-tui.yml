@@ -40,3 +40,4 @@ jobs:
           files: |
             tui/dist/release/vscode-tui-node22.tar.gz
             tui/dist/release/SHA256SUMS
+            tui/dist/release/runtime-manifest.json

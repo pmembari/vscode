@@ -4,9 +4,14 @@
 import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
+import { runtimeInfo } from '../src/runtime-contract.mjs';
 import { TerminalWorkbench } from '../src/terminal.mjs';
 
 export function main(argv = process.argv.slice(2)) {
+  if (argv.includes('--runtime-info')) {
+    process.stdout.write(JSON.stringify(runtimeInfo()) + '\n');
+    return;
+  }
   if (argv.includes('--help') || argv.includes('-h')) {
     process.stdout.write('Usage: node tui/bin/vscode-tui.mjs [workspace]\n');
     return;

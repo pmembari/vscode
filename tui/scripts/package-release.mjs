@@ -14,6 +14,7 @@ const base = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const entry = resolve(base, 'dist/vscode-tui.mjs');
 const outputDir = resolve(base, 'dist/release');
 const archiveName = 'vscode-tui-node22.tar.gz';
+const manifestName = 'runtime-manifest.json';
 
 async function main() {
   const built = await stat(entry);
@@ -29,9 +30,17 @@ async function main() {
   if (result.error || result.status !== 0) {
     throw new Error(result.error?.message || result.stderr || 'tar failed');
   }
+  const { runtimeInfo } = await import('../src/runtime-contract.mjs');
+  const metadata = runtimeInfo();
+  if (metadata.protocol !== 1 || metadata.runtime !== 'vscode-tui') {
+    throw new Error('Unsupported runtime contract');
+  }
+  await writeFile(resolve(outputDir, manifestName), JSON.stringify(metadata, null, 2) + '\n');
   const bytes = await readFile(resolve(outputDir, archiveName));
   const sum = createHash('sha256').update(bytes).digest('hex');
-  await writeFile(resolve(outputDir, 'SHA256SUMS'), `${sum}  ${archiveName}\n`);
+  const manifestBytes = await readFile(resolve(outputDir, manifestName));
+  const manifestSum = createHash('sha256').update(manifestBytes).digest('hex');
+  await writeFile(resolve(outputDir, 'SHA256SUMS'), `${sum}  ${archiveName}\n${manifestSum}  ${manifestName}\n`);
   process.stdout.write(
     `Packaged ${archiveName} (${(bytes.length/1024/1024).toFixed(2)} MiB)\n`
     + `SHA256: ${sum}\n`
