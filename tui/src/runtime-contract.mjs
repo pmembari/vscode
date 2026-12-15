@@ -23,6 +23,7 @@ export function runtimeInfo() {
       commandRegistry: true,
       commandPalette: true,
       activityBar: true,
+      activityViewRouting: true,
       editorTabs: true,
       statusBar: true,
       mouseInput: true,

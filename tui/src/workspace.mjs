@@ -116,8 +116,10 @@ export class LocalWorkspace {
         cwd: this.root, stdio: ['ignore','pipe','ignore'] });
       const chunks = [];
       child.stdout.on('data', data => chunks.push(data));
-      child.once('error', () => resolveStatus('Git unavailable'));
-      child.once('close', () => resolveStatus(Buffer.concat(chunks).toString('utf8') || 'Clean working tree'));
+      child.once('error', () => resolveStatus('Git is not available'));
+      child.once('close', code => resolveStatus(code === 0
+        ? (Buffer.concat(chunks).toString('utf8') || 'Clean working tree')
+        : 'Source Control unavailable: this workspace is not a Git repository or Git failed'));
     });
   }
 }

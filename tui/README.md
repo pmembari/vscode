@@ -128,3 +128,22 @@ Activity rail clicks select Explorer, Search, Source Control, or command palette
 where implemented. Unsupported icons show a status message instead of
 pretending to launch extension/debug functionality. Mouse events are decoded,
 bounded and tested directly here without a TUI Platform checkout.
+
+## Activity rail integration tests
+
+The rail now uses a shared view registry and a 6-cell width. Each entry occupies
+three terminal rows to improve hit targets. Explorer, Search and Source Control
+navigate to real views; the remaining entries state clearly that the original
+VS Code services are not yet ported. All entries have headless unit tests,
+including mouse routing and missing-service behavior. Native icon graphics
+and the extension host remain future work.
+
+### Workbench interaction test policy
+
+Every activity-bar item is tested for its visible target, mouse route, and
+whether the corresponding service exists. Explorer, workspace Search and Git
+status are implemented and covered. Debug, Extensions, Testing, Remote,
+Terminal and Settings explicitly report unavailable until their upstream VS
+Code services have genuine terminal adapters. Git status no longer incorrectly
+reports a clean tree when the workspace is not a Git repository. The test job
+runs only from this fork, on TUI changes, and never invokes TUI Platform.

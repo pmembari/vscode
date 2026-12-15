@@ -17,7 +17,7 @@ test('SGR decoder handles split click drag wheel and release',()=>{
 });
 test('geometry and tab hit tests are bounded',()=>{
  const g=geometry(100,30,true,24);
- assert.equal(g.editorStart,28);
+ assert.equal(g.editorStart,31);
  assert.deepEqual(tabHit([{name:'alpha.ts',buffer:{dirty:false}}],3),{index:0,close:false});
  assert.deepEqual(tabHit([{name:'alpha.ts',buffer:{dirty:false}}],13),{index:0,close:true});
  assert.equal(tabHit([],3),null);

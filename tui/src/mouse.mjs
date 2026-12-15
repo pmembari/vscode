@@ -28,7 +28,7 @@ export class SgrMouseDecoder {
   }
 }
 export function geometry(width,height,showSidebar=true,override=null) {
-  const w=Math.max(40,width||100),h=Math.max(14,height||28),activity=3;
+  const w=Math.max(40,width||100),h=Math.max(14,height||28),activity=6;
   const sidebar=showSidebar?Math.min(w-activity-12,override??Math.min(38,Math.max(20,Math.floor(w*.24)))):0;
   return {w,h,activity,sidebar,editorStart:activity+sidebar+1,rows:Math.max(1,h-5)};
 }

@@ -3,6 +3,7 @@ import { emitKeypressEvents } from 'node:readline';
 import { LocalWorkspace } from './workspace.mjs';
 import { TerminalCommands, wordAtCursor } from './services.mjs';
 import { SgrMouseDecoder, geometry, tabHit } from './mouse.mjs';
+import { ACTIVITY_VIEWS, activityViewAt, activityArtAt, unavailableViewMessage } from './activity-views.mjs';
 
 const CLEAR = '\x1b[2J\x1b[H', HIDE = '\x1b[?25l', SHOW = '\x1b[?25h';
 const RESTORE = '\x1b[0m', BG = '\x1b[48;2;16;21;28m', PANEL = '\x1b[48;2;23;29;37m';
@@ -32,6 +33,8 @@ export class TerminalWorkbench {
     this.sidebarWidth = null;
     this.dragSidebar = false;
     this.mouseDecoder = new SgrMouseDecoder();
+    this.activeView = 'explorer';
+    this.lastUnavailable = null;
     this.commands = new TerminalCommands([
       ['tui.explorer','View: Explorer',()=>this.keypress({ctrl:true,name:'o'})],
       ['tui.search','Search: Find in Files',()=>this.keypress({ctrl:true,name:'f'})],
@@ -95,6 +98,21 @@ export class TerminalWorkbench {
     this.sidebarOffset = 0;
     await this.refreshFiles();
   }
+  async activateView(id) {
+    const view=ACTIVITY_VIEWS.find(item=>item.id===id);
+    if (!view) throw new Error('Unknown activity view');
+    if (!view.available) {
+      this.lastUnavailable=id;
+      this.status=unavailableViewMessage(view);
+      return false;
+    }
+    this.lastUnavailable=null;
+    this.activeView=id;
+    if(id==='explorer') await this.keypress({ctrl:true,name:'o'});
+    if(id==='search') await this.keypress({ctrl:true,name:'f'});
+    if(id==='source') await this.keypress({ctrl:true,name:'g'});
+    return true;
+  }
   async runSearch() {
     this.results = await this.workspace.search(this.searchQuery);
     this.panel = 'search-results';
@@ -153,11 +171,13 @@ export class TerminalWorkbench {
         return this.repaint();
       }
       if (key.ctrl && key.name === 'f') {
+        this.activeView='search';
         this.panel = 'search-input'; this.focus = 'search'; this.searchQuery = '';
         this.status = 'Type search text · Enter to search · Esc to cancel';
         return this.repaint();
       }
       if (key.ctrl && key.name === 'o') {
+        this.activeView='explorer';
         this.panel = 'explorer'; this.focus = 'explorer'; this.selected = 0; this.sidebarOffset = 0;
         return this.repaint();
       }
@@ -165,6 +185,7 @@ export class TerminalWorkbench {
         await this.refreshFiles(); this.status='Explorer refreshed'; return this.repaint();
       }
       if (key.ctrl && key.name === 'g') {
+        this.activeView='source';
         this.panel = 'git'; this.focus = 'git'; this.gitLines = (await this.workspace.gitStatus()).split('\n');
         this.status='Git status · Ctrl+O Explorer · Ctrl+F Search';
         return this.repaint();
@@ -280,12 +301,8 @@ export class TerminalWorkbench {
         this.dragSidebar=true;return;
       }
       if(y>=3&&y<g.h-2&&x<g.activity) {
-        const rail=y-3;
-        if(rail===0)await this.keypress({ctrl:true,name:'o'});
-        else if(rail===1)await this.keypress({ctrl:true,name:'f'});
-        else if(rail===2)await this.keypress({ctrl:true,name:'g'});
-        else if(rail===5)await this.keypress({ctrl:true,name:'p'});
-        else this.status='This view is not yet available in VS Code TUI';
+        const view=activityViewAt(y,g.h);
+        if(view) await this.activateView(view.id);
         return this.repaint();
       }
       if(y>=3&&y<g.h-2&&this.showSidebar&&x<g.editorStart){
@@ -343,12 +360,13 @@ export class TerminalWorkbench {
     for(let i=0;i<h-5;i++){
       const n=i+this.sidebarOffset;
       const item=entries[n]??'';
-      const rail=['▣','⌕','⑂','▷','⬡','⚙'][i] || ' ';
+      const rail=activityArtAt(i+3,h);
       const left=this.showSidebar?paint((n===this.selected && (this.focus==='explorer'||this.focus==='results'||this.focus==='commands')?'› ':'  ')+safe(item),sidebar):'';
       const source=opened?.buffer.line(i+this.scrollRow)??'';
       const lineno=opened?String(i+1+this.scrollRow).padStart(4)+' │ ':'      ';
       const right=paint(lineno+safe(source),main);
-      const railCell=paint(rail,activity);
+      const view=activityViewAt(i+3,h);
+      const railCell=paint(view ? (this.activeView===view.id ? '▌' : ' ') + ' ' + rail : '',activity);
       lines.push(PANEL+TEAL+railCell+RESTORE+
         (this.showSidebar?PANEL+(n===this.selected?TEAL:DIM)+left+RESTORE:'')+
         BG+WHITE+'│ '+right+RESTORE);

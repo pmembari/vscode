@@ -1,0 +1,39 @@
+name: VS Code TUI checks
+
+on:
+  push:
+    paths:
+      - "tui/**"
+      - ".github/workflows/vscode-tui-checks.yml"
+  pull_request:
+    paths:
+      - "tui/**"
+      - ".github/workflows/vscode-tui-checks.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  tui:
+    name: Native workbench and compatibility
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install TUI build dependencies
+        working-directory: tui
+        run: npm install --workspaces=false --no-package-lock
+      - name: Bundle upstream VS Code primitives and terminal runtime
+        working-directory: tui
+        run: npm run build
+      - name: Test editor, mouse, views and host compatibility
+        working-directory: tui
+        run: npm test
+      - name: Package and verify release format
+        working-directory: tui
+        run: npm run test:release
