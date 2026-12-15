@@ -103,3 +103,18 @@ code-server. They do not prove full VS Code feature parity or graphical UI fidel
 Future work should focus on translating original VS Code services and views
 to native terminal rendering. If host compatibility changes, test the contract
 here before requesting any TUI Platform modifications.
+
+## Native workbench layout milestone
+
+The terminal renderer now presents a VS Code-style top menu, compact activity
+rail, open-file tabs, blue status bar (cursor position and file extension),
+and a command-palette overlay. Ctrl+Tab switches open buffers, Ctrl+W closes
+a clean tab, Ctrl+B toggles the Explorer sidebar, and F1 / Ctrl+P opens the
+palette. Dirty tabs cannot be silently closed. All editor buffers continue to
+use the original VS Code piece-tree text model, and the protocol 1 host contract
+is unchanged.
+
+This is a **terminal-native representation**, not the original DOM workbench
+or extension host. Rail icons are currently visual markers; do not interpret
+them as implemented clickable Debug/Extensions views. Syntax highlighting,
+IntelliSense and mouse event routing are not yet integrated.
