@@ -5,6 +5,8 @@ import { TerminalCommands, wordAtCursor } from './services.mjs';
 import { SgrMouseDecoder, geometry, tabHit } from './mouse.mjs';
 import { ACTIVITY_VIEWS, activityViewAt, activityArtAt, unavailableViewMessage } from './activity-views.mjs';
 import { isKittyGraphics, activityImages } from './kitty-graphics.mjs';
+import { TerminalDocument, VirtualDomHost, createTuiBridge } from '../adapters/virtual-dom.mjs';
+import { createSearchControls } from '../generated/search-view.mjs';
 
 const CLEAR = '\x1b[2J\x1b[H', HIDE = '\x1b[?25l', SHOW = '\x1b[?25h';
 const RESTORE = '\x1b[0m', BG = '\x1b[48;2;16;21;28m', PANEL = '\x1b[48;2;23;29;37m';
@@ -29,6 +31,16 @@ export class TerminalWorkbench {
     this.searchField = 'query';
     this.searchReplaceOpen = false;
     this.searchBusy = false;
+    // These controls originate in browser-style TypeScript, translated by the AST build step.
+    this.compatSearchDocument = new TerminalDocument();
+    this.compatSearchHost = new VirtualDomHost(this.compatSearchDocument);
+    this.compatSearchControls = createSearchControls(createTuiBridge(this.compatSearchDocument), {
+      query: this.searchQuery,
+      onInput: query => { this.searchQuery = query; },
+      onSearch: query => { this.searchQuery = query; this.pendingSearch = this.runSearch(); },
+    });
+    this.compatSearchDocument.body.appendChild(this.compatSearchControls);
+    this.compatSearchInput = this.compatSearchControls.children[0];
     this.status = 'Ctrl+O Explorer · Ctrl+F Search · Ctrl+S Save · Ctrl+G Git · Ctrl+Q Back';
     this.closed = false;
     this.scrollRow = 0;
@@ -198,6 +210,7 @@ export class TerminalWorkbench {
       if (key.ctrl && key.name === 'f') {
         this.activeView='search';
         this.panel = 'search-input'; this.focus = 'search'; this.searchField='query';
+        this.compatSearchInput.focus();
         this.status = 'Type search text · Enter to search · Esc to cancel';
         return this.repaint();
       }
@@ -228,15 +241,22 @@ export class TerminalWorkbench {
           await this.runSearch();
           this.status='Replaced '+outcome.replacements+' occurrences in '+outcome.files+' files';
         } else if (key.name === 'return') await this.runSearch();
-        else if (key.name === 'tab') this.searchField=this.searchField==='query'&&this.searchReplaceOpen?'replacement':'query';
-        else if (key.name === 'backspace') this[this.searchField==='query'?'searchQuery':'replaceQuery']=this[this.searchField==='query'?'searchQuery':'replaceQuery'].slice(0,-1);
+        else if (key.name === 'tab') {
+          this.searchField=this.searchField==='query'&&this.searchReplaceOpen?'replacement':'query';
+          if(this.searchField==='query')this.compatSearchInput.focus();
+        }
+        else if (key.name === 'backspace') {
+          if(this.searchField==='query' && this.compatSearchHost.keypress('Backspace')) { /* event updated query */ }
+          else this[this.searchField==='query'?'searchQuery':'replaceQuery']=this[this.searchField==='query'?'searchQuery':'replaceQuery'].slice(0,-1);
+        }
         else if (!key.ctrl && !key.meta && key.sequence?.length===1 && key.sequence >= ' ') {
-          this[this.searchField==='query'?'searchQuery':'replaceQuery'] += key.sequence;
+          if(this.searchField==='query' && this.compatSearchHost.keypress(key.sequence)) { /* event updated query */ }
+          else this[this.searchField==='query'?'searchQuery':'replaceQuery'] += key.sequence;
         }
         return this.repaint();
       }
       if(this.panel==='search-results' && this.focus==='results' && key.name==='tab') {
-        this.focus='search';this.searchField='query';return this.repaint();
+        this.focus='search';this.searchField='query';this.compatSearchInput.focus();return this.repaint();
       }
       if (this.focus === 'git') {
         if(key.name==='up')this.selected=Math.max(0,this.selected-1);
@@ -368,9 +388,16 @@ export class TerminalWorkbench {
       if(y>=3&&y<g.h-2&&this.showSidebar&&x<g.editorStart){
         const index=this.sidebarOffset+y-3;
         if(this.panel==='search-input'||this.panel==='search-results'){
-          if(index===1){this.focus='search';this.searchField='query';return this.repaint();}
+          if(index===1){
+            this.compatSearchHost.pointerDown(Math.max(0,x-g.activity-4),0);
+            this.focus='search';this.searchField='query';return this.repaint();
+          }
           if(index===2){this.searchReplaceOpen=true;this.focus='search';this.searchField='replacement';return this.repaint();}
-          if(index===3){await this.runSearch();return this.repaint();}
+          if(index===3){
+            this.compatSearchHost.pointerDown(Math.max(0,x-g.activity-2),1);
+            if(this.pendingSearch)await this.pendingSearch;
+            return this.repaint();
+          }
           if(index===4&&this.searchReplaceOpen){
             const outcome=await this.workspace.replaceMatches(this.searchQuery,this.replaceQuery);
             await this.runSearch();this.status='Replaced '+outcome.replacements+' occurrences in '+outcome.files+' files';
@@ -404,11 +431,14 @@ export class TerminalWorkbench {
   sidebarEntries() {
     if(this.panel==='commands') return this.commands.search(this.commandQuery).map(e=>e.label);
     if(this.panel==='search-results'||this.panel==='search-input') {
+      this.compatSearchInput.value=this.searchQuery;
+      const g=geometry(process.stdout.columns,process.stdout.rows,this.showSidebar,this.sidebarWidth);
+      const searchControls=this.compatSearchHost.render(Math.max(8,g.sidebar-4),2);
       const prefix=[
         'SEARCH',
-        '⌕ '+this.searchQuery+(this.focus==='search'&&this.searchField==='query'?'█':''),
+        '⌕ '+searchControls[0].trimEnd()+(this.focus==='search'&&this.searchField==='query'?'█':''),
         this.searchReplaceOpen?'⇄ '+this.replaceQuery+(this.focus==='search'&&this.searchField==='replacement'?'█':''):'Ctrl+H  Show replace',
-        'Enter Search  ·  Tab Field',
+        searchControls[1].trimEnd()+'  ·  Tab Field',
         this.searchReplaceOpen?'Ctrl+Enter Replace all':'Ctrl+F Focus search',
         '──────── Results ('+this.results.length+') ────────'
       ];
