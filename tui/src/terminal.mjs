@@ -237,7 +237,7 @@ export class TerminalWorkbench {
     const tabs=this.workspace.documents.map((doc,index)=>
       (doc===opened?'▰ ':'▱ ')+(doc.buffer.dirty?'● ':'')+doc.name.split('/').at(-1)).join('  ');
     lines.push(ACTIVE+WHITE+paint('  '+(tabs || 'Get Started  ·  Open a file from Explorer'),w)+RESTORE);
-    const entries=this.sidebarEntries();
+    const entries=this.panel==='commands'?this.files.map(e=>(e.isDirectory()?'▸ ':'  ')+e.name):this.sidebarEntries();
     const available=Math.max(1,h-5);
     if(this.selected<this.sidebarOffset)this.sidebarOffset=this.selected;
     if(this.selected>=this.sidebarOffset+available)this.sidebarOffset=this.selected-available+1;
@@ -253,6 +253,24 @@ export class TerminalWorkbench {
       lines.push(PANEL+TEAL+railCell+RESTORE+
         (this.showSidebar?PANEL+(n===this.selected?TEAL:DIM)+left+RESTORE:'')+
         BG+WHITE+'│ '+right+RESTORE);
+    }
+    if (this.panel==='commands') {
+      // Draw a bounded VS Code-style command palette over the workbench, not
+      // in place of its Explorer. It never needs a browser or separate process.
+      const width=Math.min(w-8,72);
+      const start=Math.max(0,Math.floor((w-width)/2));
+      const matches=this.commands.search(this.commandQuery).slice(0,7);
+      const overlay=(text,selected=false)=> {
+        const content=paint(text,width);
+        return ' '.repeat(start)+(selected?TEAL:WHITE)+ACTIVE+content+RESTORE;
+      };
+      const top=4;
+      for(let j=0;j<Math.min(9,Math.max(0,h-8));j++){
+        const text=j===0?'> '+this.commandQuery+'█':
+          j===1?'  Command Palette':
+          matches[j-2]?'  '+(j-2===this.selected?'› ':'  ')+matches[j-2].label:'';
+        if(top+j<lines.length)lines[top+j]=overlay(text,j-2===this.selected);
+      }
     }
     lines.push(PANEL+DIM+paint('  '+safe(this.status),w)+RESTORE);
     const language=opened?(opened.name.split('.').at(-1) || 'Plain Text'):'Plain Text';
