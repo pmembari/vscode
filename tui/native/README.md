@@ -84,3 +84,30 @@ Git staging/commits, PTY command execution, and UI rendering. The `Native Rust T
 GitHub workflow also runs `cargo check` and an optimized release build.
 These tests do not establish feature parity with the original VS Code application,
 or pixel-exact Kitty graphical Codicon rendering.
+
+## Native workbench improvements
+
+- VS Code Dark+-inspired colors, highlighted activity rail, file-type symbols,
+  clickable Source Control groups and stage/unstage actions.
+- Drag the separator between the Explorer/Search/Git sidebar and the editor to
+  resize the sidebar. Drag empty space on the Terminal header to resize its
+  bottom panel. The Terminal header also has New, Maximize, and Close actions.
+- Source Control separates staged changes from unstaged/untracked changes and
+  uses the actual Git index. Click the [+] control to stage or [-] to unstage.
+- The repository ignores `tui/native/target/`, so generated Rust build files
+  should no longer fill the Source Control view after pulling the update.
+- Rendering is event-driven rather than blindly refreshing every 25ms, and
+  syntax-aware coloring is a minimal built-in highlighter (not Tree-sitter yet).
+
+The activity icons are currently Unicode fallbacks. **Original graphical VS Code
+Codicons via Kitty Graphics are not yet implemented in the Rust backend.**
+The native IDE remains a separate application; do not assume pixel-exact parity
+or VS Code extension-host compatibility.
+
+For a reproducible local Rust build, generate and commit the application's
+`Cargo.lock` once dependencies are resolved:
+
+```bash
+cargo generate-lockfile --manifest-path tui/native/Cargo.toml
+git add tui/native/Cargo.lock
+```

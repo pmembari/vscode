@@ -107,6 +107,24 @@ mod tests {
     use std::fs;
     use std::time::{SystemTime,UNIX_EPOCH};
     #[test]
+    fn native_target_artifacts_are_ignored_by_source_control() {
+        let root = std::env::temp_dir().join(format!(
+            "native-git-ignore-{}-{}",
+            std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        fs::create_dir_all(root.join("tui/native/target/release")).unwrap();
+        fs::write(root.join(".gitignore"), include_str!("../../../.gitignore")).unwrap();
+        fs::write(root.join("tui/native/target/release/build.bin"), "build").unwrap();
+        fs::write(root.join("main.rs"), "hello").unwrap();
+        let init = Command::new("git").arg("-C").arg(&root).args(["init", "-q"]).status().unwrap();
+        assert!(init.success());
+        let status = GitService::new(&root).unwrap().status().unwrap();
+        assert!(status.files.iter().any(|f| f.path == Path::new("main.rs")));
+        assert!(!status.files.iter().any(|f| f.path.to_string_lossy().contains("target/")));
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
     fn git_stage_unstage_diff_and_commit_change_actual_index() {
         let root = std::env::temp_dir().join(format!("native-git-{}-{}",
             std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));

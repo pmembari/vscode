@@ -13,6 +13,12 @@ pub enum Panel { Explorer, Search, Source, Terminal }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode { Normal, SearchInput, Commands, Editor, Terminal, CommitInput }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GitRow {
+    Branch, Actions, StagedHeading, StagedFile(usize),
+    ChangesHeading, ChangedFile(usize), Footer,
+}
+
 #[derive(Debug, Clone)]
 pub struct TreeRow { pub entry: Entry, pub depth: usize, pub expanded: bool }
 
@@ -44,6 +50,12 @@ pub struct App {
     pub commit_message: String,
     pub terminal: Option<TerminalSession>,
     pub terminal_visible: bool,
+    pub terminal_height: u16,
+    pub sidebar_dragging: bool,
+    pub terminal_dragging: bool,
+    pub collapse_staged: bool,
+    pub collapse_changes: bool,
+    pub hover_activity: Option<Panel>,
 }
 
 impl App {
@@ -60,7 +72,9 @@ impl App {
             show_sidebar: true, sidebar_width: 30, quit: false, last_area: (100, 30),
             tree: Vec::new(), expanded: HashSet::new(), git, git_status,
             selected_git:0, sidebar_scroll:0, git_preview:String::new(), commit_message:String::new(),
-            terminal:None,terminal_visible:false,
+            terminal:None,terminal_visible:false,terminal_height:12,
+            sidebar_dragging:false,terminal_dragging:false,
+            collapse_staged:false,collapse_changes:false,hover_activity:None,
         };
         app.rebuild_tree()?;
         Ok(app)
@@ -156,6 +170,121 @@ impl App {
             if let Err(error)=terminal.resize(rows,cols){self.status=error.to_string();}
         }
     }
+    pub fn git_rows(&self) -> Vec<GitRow> {
+        let mut rows = vec![GitRow::Branch, GitRow::Actions, GitRow::StagedHeading];
+        if !self.collapse_staged {
+            for (i, file) in self.git_status.files.iter().enumerate() {
+                if file.index != ' ' && file.index != '?' {
+                    rows.push(GitRow::StagedFile(i));
+                }
+            }
+        }
+        rows.push(GitRow::ChangesHeading);
+        if !self.collapse_changes {
+            for (i, file) in self.git_status.files.iter().enumerate() {
+                if file.worktree != ' ' || file.index == '?' {
+                    rows.push(GitRow::ChangedFile(i));
+                }
+            }
+        }
+        rows.push(GitRow::Footer);
+        rows
+    }
+
+    pub fn git_counts(&self) -> (usize, usize) {
+        let staged = self.git_status.files.iter()
+            .filter(|f| f.index != ' ' && f.index != '?').count();
+        let changed = self.git_status.files.iter()
+            .filter(|f| f.worktree != ' ' || f.index == '?').count();
+        (staged, changed)
+    }
+
+    pub fn ensure_sidebar_visible(&mut self) {
+        let visible = self.last_area.1.saturating_sub(5).max(1) as usize;
+        let selection = match self.panel {
+            Panel::Explorer => self.selected,
+            Panel::Search => self.selected_result + 2,
+            Panel::Source => self.git_rows().iter().position(|row| {
+                matches!(row, GitRow::ChangedFile(i) | GitRow::StagedFile(i) if *i == self.selected_git)
+            }).unwrap_or(0),
+            Panel::Terminal => 0
+        };
+        if selection < self.sidebar_scroll {
+            self.sidebar_scroll = selection;
+        } else if selection >= self.sidebar_scroll + visible {
+            self.sidebar_scroll = selection - visible + 1;
+        }
+    }
+
+    pub fn resize_sidebar(&mut self, column: u16) {
+        let maximum = self.last_area.0.saturating_sub(25).max(18);
+        self.sidebar_width = column.saturating_sub(5).clamp(18, maximum);
+    }
+
+    pub fn resize_terminal_panel(&mut self, row: u16) {
+        let maximum = self.last_area.1.saturating_sub(11).max(6);
+        self.terminal_height = self.last_area.1.saturating_sub(1)
+            .saturating_sub(row).clamp(6, maximum);
+    }
+
+    pub fn close_terminal_panel(&mut self) {
+        self.terminal.take();
+        self.terminal_visible = false;
+        self.terminal_dragging = false;
+        if self.mode == Mode::Terminal { self.mode = Mode::Normal; }
+        self.status = "Terminal closed".into();
+    }
+
+    pub fn terminal_panel_action(&mut self, action: char) -> io::Result<()> {
+        match action {
+            'n' => { self.close_terminal_panel(); self.open_terminal()?; }
+            'x' => self.close_terminal_panel(),
+            'm' => {
+                self.terminal_height = if self.terminal_height > 12 {
+                    12
+                } else {
+                    self.last_area.1.saturating_sub(11).max(6)
+                };
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub fn git_click(&mut self, index: usize, column: u16) -> io::Result<()> {
+        let row = self.git_rows().get(index).copied();
+        let right = column >= 5 + self.sidebar_width.saturating_sub(5);
+        match row {
+            Some(GitRow::Branch | GitRow::Actions) => self.git_action('r')?,
+            Some(GitRow::StagedHeading) => { self.collapse_staged = !self.collapse_staged; }
+            Some(GitRow::ChangesHeading) => { self.collapse_changes = !self.collapse_changes; }
+            Some(GitRow::StagedFile(i)) => {
+                self.selected_git = i;
+                self.git_action(if right { 'u' } else { 'd' })?;
+            }
+            Some(GitRow::ChangedFile(i)) => {
+                self.selected_git = i;
+                self.git_action(if right { 's' } else { 'd' })?;
+            }
+            Some(GitRow::Footer) => {
+                let x = column.saturating_sub(5);
+                self.git_action(if x < 12 { 'c' } else if x < 21 { 'p' } else { 'l' })?;
+            }
+            None => {}
+        }
+        Ok(())
+    }
+
+    pub fn activity_at(row: u16) -> Option<Panel> {
+        match row {
+            3..=4 => Some(Panel::Explorer),
+            5..=6 => Some(Panel::Search),
+            7..=8 => Some(Panel::Source),
+            9..=10 => Some(Panel::Terminal),
+            _ => None,
+        }
+    }
+
     pub fn git_action(&mut self,action:char)->io::Result<()>{
         let Some(git)=self.git.as_ref() else {self.status="Not a Git repository".into();return Ok(());};
         let selected=self.git_status.files.get(self.selected_git).map(|file|file.path.clone());
@@ -372,66 +501,123 @@ impl App {
                 _ => {}
             }
         }
-        let visible=self.last_area.1.saturating_sub(5).max(1) as usize;
-        let selection=match self.panel{
-            Panel::Explorer=>self.selected, Panel::Search=>self.selected_result+2,
-            Panel::Source=>self.selected_git+2, Panel::Terminal=>0
-        };
-        if selection<self.sidebar_scroll{self.sidebar_scroll=selection;}
-        else if selection>=self.sidebar_scroll+visible{
-            self.sidebar_scroll=selection-visible+1;
-        }
+        self.ensure_sidebar_visible();
         Ok(())
     }
 
     pub fn mouse(&mut self, mouse: MouseEvent) -> io::Result<()> {
-        let width = if self.show_sidebar {self.sidebar_width} else {0};
+        use crossterm::event::MouseButton;
+        let width = if self.show_sidebar { self.sidebar_width } else { 0 };
+        let editor_start = 6 + width;
+        let separator = 5 + width;
+        let terminal_top = self.last_area.1.saturating_sub(1)
+            .saturating_sub(self.terminal_height);
         match mouse.kind {
-            MouseEventKind::Down(crossterm::event::MouseButton::Left) => {
-                if mouse.row==0{return self.menu_click(mouse.column);}
+            MouseEventKind::Down(MouseButton::Left) => {
+                if mouse.row == 0 { return self.menu_click(mouse.column); }
+                if self.show_sidebar && mouse.column == separator && mouse.row >= 3
+                    && mouse.row < self.last_area.1.saturating_sub(1) {
+                    self.sidebar_dragging = true;
+                    return Ok(());
+                }
                 if mouse.column < 5 && mouse.row >= 3 {
-                    match mouse.row {
-                        3..=4 => self.select_panel(Panel::Explorer)?,
-                        5..=6 => self.select_panel(Panel::Search)?,
-                        7..=8 => self.select_panel(Panel::Source)?,
-                        9..=10 => self.select_panel(Panel::Terminal)?,
-                        _ => {}
+                    if let Some(panel) = Self::activity_at(mouse.row) {
+                        self.select_panel(panel)?;
                     }
-                } else if self.terminal_visible && mouse.row>=self.last_area.1.saturating_sub(12)
-                    && mouse.column>=5+width {
-                    self.mode=Mode::Terminal;
-                } else if self.show_sidebar && mouse.column >= 5 && mouse.column < width + 5 && mouse.row >= 4 {
-                    let index = (mouse.row - 4) as usize+self.sidebar_scroll;
-                    match self.panel {
-                        Panel::Explorer => { if index<self.tree.len(){self.selected = index; self.open_selected()?;} }
-                        Panel::Search if index == 0 => self.mode = Mode::SearchInput,
-                        Panel::Search if index > 1 => {
-                            self.selected_result = index - 2;
-                            self.open_result()?;
+                } else if self.terminal_visible && mouse.column >= editor_start
+                    && mouse.row == terminal_top {
+                    let offset = mouse.column.saturating_sub(editor_start);
+                    if (12..=18).contains(&offset) { self.terminal_panel_action('n')?; }
+                    else if (21..=34).contains(&offset) { self.terminal_panel_action('m')?; }
+                    else if (37..=46).contains(&offset) { self.terminal_panel_action('x')?; }
+                    else { self.terminal_dragging = true; }
+                } else if self.terminal_visible && mouse.column >= editor_start
+                    && mouse.row > terminal_top {
+                    self.mode = Mode::Terminal;
+                } else if self.show_sidebar && mouse.column >= 5
+                    && mouse.column < separator && mouse.row >= 3 {
+                    if mouse.row == 3 {
+                        match self.panel {
+                            Panel::Explorer => self.refresh()?,
+                            Panel::Source => self.refresh_git()?,
+                            Panel::Search => self.mode = Mode::SearchInput,
+                            Panel::Terminal => self.open_terminal()?,
                         }
-                        Panel::Source if index>=2 && index-2<self.git_status.files.len() => {self.selected_git=index-2;self.git_action('d')?;}
-                        _ => {}
+                    } else {
+                        let index = (mouse.row - 4) as usize + self.sidebar_scroll;
+                        match self.panel {
+                            Panel::Explorer => {
+                                if index < self.tree.len() {
+                                    self.selected = index;
+                                    self.open_selected()?;
+                                }
+                            }
+                            Panel::Search if index == 0 => self.mode = Mode::SearchInput,
+                            Panel::Search if index >= 2 && index - 2 < self.results.len() => {
+                                self.selected_result = index - 2;
+                                self.open_result()?;
+                            }
+                            Panel::Source => self.git_click(index, mouse.column)?,
+                            Panel::Terminal => match index {
+                                0 => self.open_terminal()?,
+                                1 => self.terminal_panel_action('n')?,
+                                2 => self.terminal_panel_action('m')?,
+                                3 => self.terminal_panel_action('x')?,
+                                _ => {}
+                            },
+                            _ => {}
+                        }
                     }
-                } else if let Some(doc) = self.document_mut() {
-                    let y = mouse.row.saturating_sub(4) as usize;
-                    let x = mouse.column.saturating_sub(width + 12) as usize;
-                    doc.row = (doc.scroll + y).min(doc.text.len_lines().saturating_sub(1));
-                    doc.column = x.min(doc.line_len(doc.row));
-                    self.mode = Mode::Editor;
+                } else if mouse.column >= editor_start && mouse.row >= 4
+                    && mouse.row < self.last_area.1.saturating_sub(1) {
+                    if let Some(doc) = self.document_mut() {
+                        let y = mouse.row.saturating_sub(4) as usize;
+                        let x = mouse.column.saturating_sub(editor_start + 7) as usize;
+                        doc.row = (doc.scroll + y).min(doc.text.len_lines().saturating_sub(1));
+                        doc.column = x.min(doc.line_len(doc.row));
+                        self.mode = Mode::Editor;
+                    }
                 }
             }
-            MouseEventKind::ScrollDown => {
-                if self.panel == Panel::Explorer { self.selected = (self.selected + 3).min(self.tree.len().saturating_sub(1)); }
-                else if self.panel == Panel::Search { self.selected_result = (self.selected_result + 3).min(self.results.len().saturating_sub(1)); }
+            MouseEventKind::Drag(MouseButton::Left) => {
+                if self.sidebar_dragging { self.resize_sidebar(mouse.column); }
+                else if self.terminal_dragging { self.resize_terminal_panel(mouse.row); }
             }
-            MouseEventKind::ScrollUp => {
-                if self.panel == Panel::Explorer { self.selected = self.selected.saturating_sub(3); }
-                else if self.panel == Panel::Search { self.selected_result = self.selected_result.saturating_sub(3); }
+            MouseEventKind::Up(MouseButton::Left) => {
+                if self.sidebar_dragging { self.resize_sidebar(mouse.column); }
+                if self.terminal_dragging { self.resize_terminal_panel(mouse.row); }
+                self.sidebar_dragging = false;
+                self.terminal_dragging = false;
+            }
+            MouseEventKind::Moved => {
+                self.hover_activity = if mouse.column < 5 {
+                    Self::activity_at(mouse.row)
+                } else { None };
+            }
+            MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
+                if self.show_sidebar && mouse.column >= 5 && mouse.column < separator {
+                    let down = matches!(mouse.kind, MouseEventKind::ScrollDown);
+                    let step = if down { 3 } else { 0 };
+                    match self.panel {
+                        Panel::Explorer => self.selected = if down {
+                            (self.selected + step).min(self.tree.len().saturating_sub(1))
+                        } else { self.selected.saturating_sub(3) },
+                        Panel::Search => self.selected_result = if down {
+                            (self.selected_result + step).min(self.results.len().saturating_sub(1))
+                        } else { self.selected_result.saturating_sub(3) },
+                        Panel::Source => self.selected_git = if down {
+                            (self.selected_git + step).min(self.git_status.files.len().saturating_sub(1))
+                        } else { self.selected_git.saturating_sub(3) },
+                        Panel::Terminal => {}
+                    }
+                }
             }
             _ => {}
         }
+        self.ensure_sidebar_visible();
         Ok(())
     }
+
 }
 
 #[cfg(test)]
