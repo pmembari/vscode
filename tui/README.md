@@ -31,12 +31,13 @@ The release directory contains:
 
 - `vscode-tui-node22.tar.gz` (bundled editor runtime only)
 - `SHA256SUMS` (SHA-256 integrity file)
+- `runtime-manifest.json` (protocol, app ID and truthful capability declaration)
 
-Place these two files on a GitHub Release tagged
-`vscode-tui-v0.1.0`, or use the manual-only GitHub workflow
+Place these three files on a GitHub Release tagged
+`vscode-tui-v0.1.1`, or use the manual-only GitHub workflow
 `Package VS Code TUI`. It builds just this adapter, not the whole
 Electron application. The TUI Platform installer verifies the checksum,
-installs it on first Code Space click and then runs it directly using
+installs it when the dedicated **Apps → VS Code TUI** tile is clicked, then runs it using
 the already-installed Node.js 22+ interpreter.
 
 **Do not run `npm run build` or `npm install` on each launch.** They are
@@ -45,3 +46,17 @@ build-time operations and have been removed from the start/test hooks.
 This does not magically deliver VS Code feature parity. The original
 editor language services, extension host, debugging, advanced UI, and other
 services still require explicit TUI adapters.
+
+## Separate app identities
+
+TUI Platform displays **Croft** and **VS Code TUI** as separate built-in
+terminal applications. The original desktop **Visual Studio Code** continues
+to come from the host operating system's desktop application catalog. Neither
+terminal application launches or installs code-server or desktop Electron.
+The terminal adapter declares its app ID as `__vscode_tui__` using
+`node dist/vscode-tui.mjs --runtime-info`; TUI Platform checks the runtime
+protocol before suspending Kitty. `--version` also works without a terminal.
+
+The manual GitHub workflow publishes the prebuilt release. **Committing code
+alone does not publish a release**, and the terminal adapter does not provide
+full desktop VS Code extension-host or debugger support.

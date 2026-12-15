@@ -12,8 +12,12 @@ export function main(argv = process.argv.slice(2)) {
     process.stdout.write(JSON.stringify(runtimeInfo()) + '\n');
     return;
   }
+  if (argv.includes('--version')) {
+    process.stdout.write('VS Code TUI ' + runtimeInfo().version + '\n');
+    return;
+  }
   if (argv.includes('--help') || argv.includes('-h')) {
-    process.stdout.write('Usage: node tui/bin/vscode-tui.mjs [workspace]\n');
+    process.stdout.write('Usage: node tui/bin/vscode-tui.mjs [--runtime-info | --version | workspace]\n');
     return;
   }
   if (!process.stdin.isTTY || !process.stdout.isTTY) {

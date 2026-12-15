@@ -32,7 +32,8 @@ async function main() {
   }
   const { runtimeInfo } = await import('../src/runtime-contract.mjs');
   const metadata = runtimeInfo();
-  if (metadata.protocol !== 1 || metadata.runtime !== 'vscode-tui') {
+  if (metadata.protocol !== 1 || metadata.runtime !== 'vscode-tui' ||
+      metadata.launcher?.appId !== '__vscode_tui__') {
     throw new Error('Unsupported runtime contract');
   }
   await writeFile(resolve(outputDir, manifestName), JSON.stringify(metadata, null, 2) + '\n');

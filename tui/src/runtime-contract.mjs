@@ -8,6 +8,12 @@ export function runtimeInfo() {
     nodeMajor: 22,
     rendering: 'terminal',
     workspaceArgument: true,
+    launcher: {
+      appId: '__vscode_tui__',
+      displayName: 'VS Code TUI',
+      returnShortcut: 'Ctrl+Q',
+      installation: 'on-demand-release',
+    },
     capabilities: {
       editor: true,
       fileExplorer: true,
