@@ -481,7 +481,7 @@ export class TerminalWorkbench {
             // also preserves earlier single-click Search behavior.
             if(!this.searchRows.length)this.sidebarEntries();
             const row=this.searchRows[index-6];
-            if(row?.kind==='file'&&x<=g.activity+2){
+            if(row?.kind==='file'&&x===g.activity+1){
               if(this.collapsedSearchFiles.has(row.path))this.collapsedSearchFiles.delete(row.path);
               else this.collapsedSearchFiles.add(row.path);
             } else if(row?.kind==='match'||row?.kind==='file'){
