@@ -1,6 +1,7 @@
 // Native terminal presentation. Reuses upstream VS Code's piece-tree document model.
 import { emitKeypressEvents } from 'node:readline';
 import { LocalWorkspace } from './workspace.mjs';
+import { TerminalCommands, wordAtCursor } from './services.mjs';
 
 const CLEAR = '\x1b[2J\x1b[H', HIDE = '\x1b[?25l', SHOW = '\x1b[?25h';
 const RESTORE = '\x1b[0m', BG = '\x1b[48;2;16;21;28m', PANEL = '\x1b[48;2;23;29;37m';
@@ -23,6 +24,19 @@ export class TerminalWorkbench {
     this.closed = false;
     this.scrollRow = 0;
     this.sidebarOffset = 0;
+    this.commandQuery = '';
+    this.commands = new TerminalCommands([
+      ['tui.explorer','View: Explorer',()=>this.keypress({ctrl:true,name:'o'})],
+      ['tui.search','Search: Find in Files',()=>this.keypress({ctrl:true,name:'f'})],
+      ['tui.save','File: Save',()=>this.keypress({ctrl:true,name:'s'})],
+      ['tui.git','View: Source Control',()=>this.keypress({ctrl:true,name:'g'})],
+      ['tui.refresh','Explorer: Refresh',()=>this.keypress({ctrl:true,name:'r'})],
+      ['tui.word','Editor: Inspect Word',()=>{
+        const b=this.workspace.opened?.buffer;
+        const word=b && wordAtCursor(b);
+        this.status=word ? 'Word: '+word.word+' · columns '+word.startColumn+'–'+word.endColumn : 'No word at cursor';
+      }],
+    ]);
   }
   async run() {
     emitKeypressEvents(process.stdin);
@@ -82,6 +96,28 @@ export class TerminalWorkbench {
     if (this.closed || !key) return;
     try {
       if (key.ctrl && key.name === 'q') return this.close();
+      if (key.name === 'f1' || (key.ctrl && key.name === 'p')) {
+        this.panel='commands'; this.focus='commands'; this.commandQuery='';
+        this.selected=0; this.sidebarOffset=0;
+        this.status='Command Palette · type to filter · Enter to run';
+        return this.repaint();
+      }
+      if (this.focus==='commands' && key.name!=='escape') {
+        if (key.name==='up') this.selected=Math.max(0,this.selected-1);
+        else if (key.name==='down') this.selected=Math.min(Math.max(0,this.commands.search(this.commandQuery).length-1),this.selected+1);
+        else if (key.name==='return') {
+          const entry=this.commands.search(this.commandQuery)[this.selected];
+          if(entry) {
+            this.panel='explorer'; this.focus=this.workspace.opened?'editor':'explorer';
+            this.selected=0; this.sidebarOffset=0;
+            await this.commands.execute(entry.id);
+          }
+        } else if (key.name==='backspace' || (!key.ctrl && !key.meta && key.sequence?.length===1 && key.sequence>=' ')) {
+          this.commandQuery=key.name==='backspace'?this.commandQuery.slice(0,-1):this.commandQuery+key.sequence;
+          this.selected=0; this.sidebarOffset=0;
+        }
+        return this.repaint();
+      }
       if (key.ctrl && key.name === 's') {
         this.status = await this.workspace.save() ? 'Saved' : 'No document open';
         return this.repaint();
@@ -152,6 +188,7 @@ export class TerminalWorkbench {
     this.repaint();
   }
   sidebarEntries() {
+    if(this.panel==='commands') return this.commands.search(this.commandQuery).map(e=>e.label);
     if(this.panel==='search-results') return this.results.map(m=>m.path+':'+m.line+' '+m.preview);
     if(this.panel==='search-input') return ['Find in files:', this.searchQuery+'█', '', 'Enter: run search', 'Esc: cancel'];
     if(this.panel==='git') return this.gitLines || ['Loading git status'];
@@ -171,7 +208,7 @@ export class TerminalWorkbench {
       if(opened.buffer.row>=this.scrollRow+visible) this.scrollRow=opened.buffer.row-visible+1;
     } else this.scrollRow=0;
     lines.push(PANEL+TEAL+paint('  VS CODE  /  TERMINAL WORKBENCH',w)+RESTORE);
-    const label=this.panel==='explorer'?'EXPLORER · '+this.folder:
+    const label=this.panel==='commands'?'COMMAND PALETTE · '+this.commandQuery+'█':this.panel==='explorer'?'EXPLORER · '+this.folder:
       this.panel==='git'?'SOURCE CONTROL':this.panel==='search-input'?'SEARCH':'SEARCH RESULTS';
     lines.push(PANEL+WHITE+paint('  '+label+'     Ctrl+O Explorer   Ctrl+F Search   Ctrl+G Git',w)+RESTORE);
     const entries=this.sidebarEntries();
@@ -181,7 +218,7 @@ export class TerminalWorkbench {
     for(let i=0;i<h-4;i++){
       const n=i+this.sidebarOffset;
       const item=entries[n]??'';
-      const left=paint((n===this.selected && (this.focus==='explorer'||this.focus==='results')?'› ':'  ')+safe(item),sidebar);
+      const left=paint((n===this.selected && (this.focus==='explorer'||this.focus==='results'||this.focus==='commands')?'› ':'  ')+safe(item),sidebar);
       const source=opened?.buffer.line(i+this.scrollRow)??'';
       const lineno=opened?String(i+1+this.scrollRow).padStart(4)+' │ ':'      ';
       const right=paint(lineno+safe(source),main);
@@ -200,6 +237,7 @@ export class TerminalWorkbench {
   close() {
     if(this.closed)return;
     this.closed=true;
+    this.commands.dispose();
     if(this.handle)process.stdin.off('keypress',this.handle);
     if(this.resize)process.stdout.off('resize',this.resize);
     if(process.stdin.isTTY)process.stdin.setRawMode(false);

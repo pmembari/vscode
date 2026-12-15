@@ -75,3 +75,7 @@ Platform. Rendering remains native ANSI/Kitty with no Electron or code-server.
 These are native adapters, **not** a full port of VS Code's original
 service registry, extension host, LSP stack, debug adapter or browser
 workbench. The runtime manifest explicitly reports current functionality.
+
+## Upstream command primitives
+
+F1 or Ctrl+P opens the terminal command palette. It uses the original VS Code CommandsRegistry and fuzzy matcher; Editor: Inspect Word uses the original word helper. Only registered terminal actions are available. This is not the full workbench command service or language server integration.
