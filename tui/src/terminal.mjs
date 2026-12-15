@@ -388,6 +388,9 @@ export class TerminalWorkbench {
       if(y>=3&&y<g.h-2&&this.showSidebar&&x<g.editorStart){
         const index=this.sidebarOffset+y-3;
         if(this.panel==='search-input'||this.panel==='search-results'){
+          // Recompute hit regions on the click itself (also handles resize/repaint races).
+          this.compatSearchInput.value=this.searchQuery;
+          this.compatSearchHost.render(Math.max(8,g.sidebar-4),2);
           if(index===1){
             this.compatSearchHost.pointerDown(Math.max(0,x-g.activity-4),0);
             this.focus='search';this.searchField='query';return this.repaint();
