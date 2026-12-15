@@ -82,7 +82,7 @@ export class TerminalWorkbench {
         else if(key.name==='left') b.move(0,-1);
         else if(key.name==='right') b.move(0,1);
         else if(key.name==='home') b.setCursor(b.row,0);
-        else if(key.name==='end') b.setCursor(b.row,b.lines[b.row].length);
+        else if(key.name==='end') b.setCursor(b.row,b.line(b.row).length);
         else if(key.name==='backspace') b.backspace();
         else if(key.name==='delete') b.del();
         else if(key.name==='return') b.newline();
@@ -113,7 +113,7 @@ export class TerminalWorkbench {
       const item=this.files[i];
       const label=item?(item.isDirectory()?'▸ ':'  ')+safe(item.name):'';
       const left=paint((i===this.selected?'› ':'  ')+label,sidebar);
-      const source=opened?.buffer.lines[i+this.scrollRow]??'';
+      const source=opened?.buffer.line(i+this.scrollRow)??'';
       const lineno=opened?String(i+1+this.scrollRow).padStart(4)+' │ ':'      ';
       const right=paint(lineno+safe(source),main);
       lines.push(PANEL+(i===this.selected?TEAL:DIM)+left+RESTORE+BG+WHITE+'│ '+right+RESTORE);

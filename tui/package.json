@@ -8,9 +8,15 @@
   },
   "scripts": {
     "start": "node bin/vscode-tui.mjs",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "build": "esbuild src/core.ts --bundle --platform=node --format=esm --outfile=generated/core.mjs --tsconfig=tsconfig.json",
+    "prestart": "npm run build",
+    "pretest": "npm run build"
   },
   "engines": {
     "node": ">=22"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
   }
 }
