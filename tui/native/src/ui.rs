@@ -160,22 +160,34 @@ pub fn render(frame: &mut Frame<'_>, app: &App) {
     }
 }
 
+fn activity_glyph(panel: Panel) -> &'static str {
+    match panel {
+        Panel::Explorer => "▤",
+        Panel::Search => "⌕",
+        Panel::Source => "⑂",
+        Panel::Terminal => ">_",
+    }
+}
+
+// One symbol at the FIRST row of each two-row mouse target.
+// Do not repeat the symbol on the second row: Kitty's glyph rasterizer will
+// otherwise show duplicate icons like the previous implementation.
 fn draw_activity(frame: &mut Frame<'_>, app: &App, area: Rect) {
     let mut lines = Vec::new();
     for row in 0..area.height {
-        let panel = App::activity_at(area.y+row);
-        let (glyph,active) = match panel {
-            Some(Panel::Explorer) => ("▤",app.panel==Panel::Explorer),
-            Some(Panel::Search) => ("⌕",app.panel==Panel::Search),
-            Some(Panel::Source) => ("⑂",app.panel==Panel::Source),
-            Some(Panel::Terminal) => (">_",app.panel==Panel::Terminal),
-            None => ("",false),
-        };
-        let hover = panel.is_some() && panel==app.hover_activity;
+        let abs_row = area.y + row;
+        let panel = App::activity_at(abs_row);
+        let starts = matches!(abs_row, 3|5|7|9);
+        let active = panel == Some(app.panel);
+        let hover = panel.is_some() && panel == app.hover_activity;
         let bg = if active { HOVER } else if hover { PANEL } else { RAIL };
-        let marker = if active && matches!(row,0|2|4|6) { "▌" } else { " " };
-        let text = if glyph.is_empty() { "     ".to_string() }
-            else { format!("{} {:<3}",marker,glyph) };
+        let marker = if active && starts { "▌" } else { " " };
+        let glyph = if starts { panel.map(activity_glyph).unwrap_or("") } else { "" };
+        let text = if glyph.is_empty() {
+            "     ".to_string()
+        } else {
+            format!("{} {:<3}",marker,glyph)
+        };
         let style = Style::default()
             .fg(if active { Color::White } else if hover { ACCENT } else { MUTED }).bg(bg);
         lines.push(Line::from(Span::styled(text,style)));
@@ -212,13 +224,24 @@ fn draw_sidebar(frame: &mut Frame<'_>, app: &App, area: Rect) {
                 .bg(if i==app.selected { SELECTED } else { PANEL }))
         }).collect(),
         Panel::Search => {
+            let input_style=Style::default().fg(Color::White).bg(Color::Rgb(60,60,60));
             let mut list=vec![
                 ListItem::new(format!("  ⌕ {}{}",app.search,
-                    if app.mode==Mode::SearchInput { "█" } else { "" }))
-                    .style(Style::default().fg(Color::White).bg(Color::Rgb(60,60,60))),
-                ListItem::new(format!("  ▾ SEARCH RESULTS     {} matches",app.results.len()))
-                    .style(Style::default().fg(FG).bg(PANEL))
+                    if app.mode==Mode::SearchInput && !app.search_field_replace { "█" } else { "" }))
+                    .style(input_style)
             ];
+            if app.search_replace_open {
+                list.push(ListItem::new(format!("  ⇄ {}{}",app.replace_query,
+                    if app.mode==Mode::SearchInput && app.search_field_replace { "█" } else { "" }))
+                    .style(input_style));
+                list.push(ListItem::new("  [Replace All] · Tab switches field")
+                    .style(Style::default().fg(MUTED).bg(PANEL)));
+            } else {
+                list.push(ListItem::new("  ▸ Replace  Ctrl+H")
+                    .style(Style::default().fg(MUTED).bg(PANEL)));
+            }
+            list.push(ListItem::new(format!("  ▾ SEARCH RESULTS     {} matches",app.results.len()))
+                .style(Style::default().fg(FG).bg(HOVER)));
             for (i,hit) in app.results.iter().enumerate() {
                 let name=format!("  {}:{} {}",hit.path.display(),hit.line+1,hit.preview);
                 list.push(ListItem::new(name).style(Style::default()

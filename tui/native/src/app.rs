@@ -56,6 +56,9 @@ pub struct App {
     pub collapse_staged: bool,
     pub collapse_changes: bool,
     pub hover_activity: Option<Panel>,
+    pub search_replace_open: bool,
+    pub replace_query: String,
+    pub search_field_replace: bool,
 }
 
 impl App {
@@ -75,6 +78,7 @@ impl App {
             terminal:None,terminal_visible:false,terminal_height:12,
             sidebar_dragging:false,terminal_dragging:false,
             collapse_staged:false,collapse_changes:false,hover_activity:None,
+            search_replace_open:false,replace_query:String::new(),search_field_replace:false,
         };
         app.rebuild_tree()?;
         Ok(app)
@@ -203,7 +207,7 @@ impl App {
         let visible = self.last_area.1.saturating_sub(5).max(1) as usize;
         let selection = match self.panel {
             Panel::Explorer => self.selected,
-            Panel::Search => self.selected_result + 2,
+            Panel::Search => self.selected_result + self.search_field_rows(),
             Panel::Source => self.git_rows().iter().position(|row| {
                 matches!(row, GitRow::ChangedFile(i) | GitRow::StagedFile(i) if *i == self.selected_git)
             }).unwrap_or(0),
@@ -331,6 +335,79 @@ impl App {
         Ok(())
     }
 
+    pub fn search_field_rows(&self) -> usize {
+        if self.search_replace_open { 4 } else { 3 }
+    }
+
+    pub fn search_click(&mut self, index: usize, _column: u16) -> io::Result<()> {
+        match index {
+            0 => {
+                self.search_field_replace=false;
+                self.mode=Mode::SearchInput;
+            }
+            1 if self.search_replace_open => {
+                self.search_field_replace=true;
+                self.mode=Mode::SearchInput;
+            }
+            1 => {
+                self.search_replace_open=true;
+                self.search_field_replace=true;
+                self.mode=Mode::SearchInput;
+            }
+            2 if self.search_replace_open => {self.replace_matches()?;}
+            2 => {self.run_search()?;}
+            3 if self.search_replace_open => {self.run_search()?;}
+            _ => {
+                let start=self.search_field_rows();
+                if index>=start {
+                    let result=index-start;
+                    if result<self.results.len() {
+                        self.selected_result=result;
+                        self.open_result()?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn replace_matches(&mut self) -> io::Result<usize> {
+        if self.search.is_empty() { return Ok(0); }
+        // Search is bounded to 500 result lines. Do not silently modify
+        // unrelated files or replace matches not presented in the search UI.
+        let matches = self.workspace.search(&self.search, 501)?;
+        if matches.len() > 500 {
+            return Err(io::Error::other("Too many results to replace safely (500 limit)"));
+        }
+        let mut paths = std::collections::BTreeSet::new();
+        for hit in matches { paths.insert(hit.path); }
+        let mut changes = Vec::new();
+        for path in paths {
+            let full = self.workspace.within(&path)?;
+            let source = std::fs::read_to_string(&full)?;
+            if let Some(open) = self.docs.iter().find(|doc| doc.path==full && doc.dirty) {
+                return Err(io::Error::other(format!("Save {} before replacing",open.path.display())));
+            }
+            let occurrences = source.matches(&self.search).count();
+            if occurrences > 0 {
+                changes.push((full,source.replace(&self.search,&self.replace_query),occurrences));
+            }
+        }
+        let mut count=0usize;
+        for (full,updated,occurrences) in changes {
+            std::fs::write(&full,&updated)?;
+            count += occurrences;
+            if let Some(open) = self.docs.iter_mut().find(|doc| doc.path==full) {
+                open.text = ropey::Rope::from_str(&updated);
+                open.row = open.row.min(open.text.len_lines().saturating_sub(1));
+                open.column=0;
+            }
+        }
+        self.run_search()?;
+        self.status=format!("Replaced {count} occurrences");
+        Ok(count)
+    }
+
     pub fn run_search(&mut self) -> io::Result<()> {
         self.results = self.workspace.search(&self.search, 500)?;
         self.selected_result = 0;
@@ -411,6 +488,7 @@ impl App {
         if ctrl && key.code == KeyCode::Char('s') { return self.save(); }
         if ctrl && key.code == KeyCode::Char('o') {return self.select_panel(Panel::Explorer);}
         if ctrl && key.code == KeyCode::Char('f') {return self.select_panel(Panel::Search);}
+        if ctrl && key.code == KeyCode::Char('h') {self.select_panel(Panel::Search)?;self.search_replace_open=true;self.search_field_replace=true;return Ok(());}
         if ctrl && key.code == KeyCode::Char('g') {return self.select_panel(Panel::Source);}
         if ctrl && (key.code == KeyCode::Char('j') || key.code == KeyCode::Char('t')) {
             if self.mode==Mode::Terminal {self.mode=Mode::Normal;} else {self.open_terminal()?;}
@@ -441,9 +519,18 @@ impl App {
             }
             Mode::Terminal=>{}
             Mode::SearchInput => match key.code {
-                KeyCode::Enter => self.run_search()?,
-                KeyCode::Backspace => { self.search.pop(); }
-                KeyCode::Char(c) if !ctrl => self.search.push(c),
+                KeyCode::Enter => { self.run_search()?; }
+                KeyCode::Tab if self.search_replace_open => {
+                    self.search_field_replace=!self.search_field_replace;
+                }
+                KeyCode::Backspace => {
+                    if self.search_field_replace {self.replace_query.pop();}
+                    else {self.search.pop();}
+                }
+                KeyCode::Char(c) if !ctrl => {
+                    if self.search_field_replace {self.replace_query.push(c);}
+                    else {self.search.push(c);}
+                }
                 KeyCode::Esc => self.mode = Mode::Normal,
                 _ => {}
             }
@@ -552,11 +639,7 @@ impl App {
                                     self.open_selected()?;
                                 }
                             }
-                            Panel::Search if index == 0 => self.mode = Mode::SearchInput,
-                            Panel::Search if index >= 2 && index - 2 < self.results.len() => {
-                                self.selected_result = index - 2;
-                                self.open_result()?;
-                            }
+                            Panel::Search => self.search_click(index, mouse.column)?,
                             Panel::Source => self.git_click(index, mouse.column)?,
                             Panel::Terminal => match index {
                                 0 => self.open_terminal()?,
