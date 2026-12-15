@@ -17,3 +17,10 @@ ignore = "0.4"
 unicode-width = "0.2"
 portable-pty = "0.9"
 vt100 = "0.15"
+
+# Browser-free Kitty image transport; all icons are embedded at compile time.
+base64 = "0.22"
+
+[build-dependencies]
+fontdue = "0.9"
+png = "0.17"

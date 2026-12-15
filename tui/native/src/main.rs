@@ -27,6 +27,7 @@ fn main() -> io::Result<()> {
     enable_raw_mode()?;
     let _guard = TerminalGuard;
     execute!(stdout(), EnterAlternateScreen, EnableMouseCapture)?;
+    let icons=vscode_native_tui::kitty::KittyIcons::new();
     let backend = CrosstermBackend::new(stdout());
     let mut terminal = Terminal::new(backend)?;
     let mut dirty = true;
@@ -47,6 +48,7 @@ fn main() -> io::Result<()> {
         if app.poll_terminal() { dirty = true; }
         if dirty {
             terminal.draw(|frame| vscode_native_tui::ui::render(frame, &app))?;
+            icons.draw(app.panel)?;
             dirty = false;
         }
         if app.quit { break; }
@@ -77,5 +79,6 @@ fn main() -> io::Result<()> {
             dirty = true;
         }
     }
+    icons.clear()?;
     Ok(())
 }

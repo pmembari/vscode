@@ -99,8 +99,45 @@ or pixel-exact Kitty graphical Codicon rendering.
 - Rendering is event-driven rather than blindly refreshing every 25ms, and
   syntax-aware coloring is a minimal built-in highlighter (not Tree-sitter yet).
 
-The activity icons are currently Unicode fallbacks. **Original graphical VS Code
-Codicons via Kitty Graphics are not yet implemented in the Rust backend.**
+## Kitty graphical activity icons
+
+The native Rust backend now renders embedded 32px PNG activity icons via
+Kitty Graphics Protocol, using fixed cells and image identifiers. No
+Electron, Chromium, Node.js or external font is used at runtime. On non-Kitty
+terminals the same UI shows accessible Unicode fallbacks.
+
+The build-time generator uses **original VS Code Codicon glyphs** when both
+`src/vs/base/common/codiconsLibrary.ts` and the Codicon font are available,
+for example after installing the `tui/` Node workspace's existing build
+dependencies:
+
+```bash
+cd tui && npm install --workspaces=false
+cd ..
+cargo build --manifest-path tui/native/Cargo.toml --release
+```
+
+You can also provide `VSCODE_CODICON_FONT=/absolute/path/to/codicon.ttf`
+at build time. Otherwise the Rust binary embeds a small graphical fallback,
+and no attempt is made to download a font during a Cargo build. This matters
+for offline builds and sparse-checkout CI. A clean build after installing the
+font ensures the bundled icons use the original glyph outlines.
+
+The icon backend deletes only its four known image IDs during updates and
+on exit; it does not clear unrelated graphics from other Kitty applications.
+
+## Grouped Search results
+
+Results are grouped by their filename with a file-level match count.
+Click the group chevron to collapse/expand, or the filename to open its first
+match. Every match remains clickable by its actual source line; keyboard
+arrows navigate the same rows the renderer draws. The matching text receives
+a separate highlight and complete file paths no longer repeat on each line.
+
+**Known limitations:** Advanced regex/case/file filters, a rich Search
+toolbar, full graphical widgets, and the complete VS Code workbench remain
+outside this milestone. Original graphical Codicons are conditional on
+availability of the upstream font at build time.
 The native IDE remains a separate application; do not assume pixel-exact parity
 or VS Code extension-host compatibility.
 

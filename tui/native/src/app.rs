@@ -19,6 +19,12 @@ pub enum GitRow {
     ChangesHeading, ChangedFile(usize), Footer,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SearchRow {
+    File { path: PathBuf, count: usize, first_match: usize, collapsed: bool },
+    Match { result_index: usize },
+}
+
 #[derive(Debug, Clone)]
 pub struct TreeRow { pub entry: Entry, pub depth: usize, pub expanded: bool }
 
@@ -34,6 +40,7 @@ pub struct App {
     pub search: String,
     pub results: Vec<SearchHit>,
     pub selected_result: usize,
+    pub selected_search_row: usize,
     pub command: String,
     pub status: String,
     pub show_sidebar: bool,
@@ -59,6 +66,7 @@ pub struct App {
     pub search_replace_open: bool,
     pub replace_query: String,
     pub search_field_replace: bool,
+    pub search_collapsed: HashSet<PathBuf>,
 }
 
 impl App {
@@ -69,7 +77,7 @@ impl App {
         let mut app = Self {
             workspace, folder: PathBuf::from("."), entries, selected: 0,
             panel: Panel::Explorer, mode: Mode::Normal, docs: Vec::new(), active: None,
-            search: String::new(), results: Vec::new(), selected_result: 0,
+            search: String::new(), results: Vec::new(), selected_result: 0, selected_search_row:0,
             command: String::new(),
             status: String::from("Ctrl+O Explorer · Ctrl+F Search · Ctrl+P Commands · Ctrl+S Save · Ctrl+Q Exit"),
             show_sidebar: true, sidebar_width: 30, quit: false, last_area: (100, 30),
@@ -79,6 +87,7 @@ impl App {
             sidebar_dragging:false,terminal_dragging:false,
             collapse_staged:false,collapse_changes:false,hover_activity:None,
             search_replace_open:false,replace_query:String::new(),search_field_replace:false,
+            search_collapsed:HashSet::new(),
         };
         app.rebuild_tree()?;
         Ok(app)
@@ -207,7 +216,7 @@ impl App {
         let visible = self.last_area.1.saturating_sub(5).max(1) as usize;
         let selection = match self.panel {
             Panel::Explorer => self.selected,
-            Panel::Search => self.selected_result + self.search_field_rows(),
+            Panel::Search => self.search_field_rows()+self.selected_search_row.min(self.search_rows().len().saturating_sub(1)),
             Panel::Source => self.git_rows().iter().position(|row| {
                 matches!(row, GitRow::ChangedFile(i) | GitRow::StagedFile(i) if *i == self.selected_git)
             }).unwrap_or(0),
@@ -335,40 +344,88 @@ impl App {
         Ok(())
     }
 
+    /// Number of fixed sidebar rows before the first grouped search result.
     pub fn search_field_rows(&self) -> usize {
         if self.search_replace_open { 4 } else { 3 }
     }
 
-    pub fn search_click(&mut self, index: usize, _column: u16) -> io::Result<()> {
+    /// The one ordered search row model used by rendering, mouse hit testing,
+    /// keyboard selection and scrolling. A file group renders exactly once.
+    pub fn search_rows(&self) -> Vec<SearchRow> {
+        let mut rows = Vec::new();
+        let mut groups: Vec<(PathBuf,Vec<usize>)> = Vec::new();
+        for (i, hit) in self.results.iter().enumerate() {
+            if let Some((_, matches)) = groups.iter_mut().find(|(path,_)| path==&hit.path) {
+                matches.push(i);
+            } else {
+                groups.push((hit.path.clone(),vec![i]));
+            }
+        }
+        for (path, matches) in groups {
+            let collapsed=self.search_collapsed.contains(&path);
+            rows.push(SearchRow::File {
+                path, count:matches.len(), first_match:matches[0], collapsed,
+            });
+            if !collapsed {
+                for result_index in matches {
+                    rows.push(SearchRow::Match {result_index});
+                }
+            }
+        }
+        rows
+    }
+
+    pub fn search_click(&mut self,index:usize,column:u16)->io::Result<()> {
         match index {
-            0 => {
-                self.search_field_replace=false;
-                self.mode=Mode::SearchInput;
-            }
+            0 => {self.search_field_replace=false;self.mode=Mode::SearchInput;}
             1 if self.search_replace_open => {
-                self.search_field_replace=true;
-                self.mode=Mode::SearchInput;
+                self.search_field_replace=true;self.mode=Mode::SearchInput;
             }
-            1 => {
-                self.search_replace_open=true;
-                self.search_field_replace=true;
-                self.mode=Mode::SearchInput;
-            }
+            1 => {self.search_replace_open=true;self.search_field_replace=true;self.mode=Mode::SearchInput;}
             2 if self.search_replace_open => {self.replace_matches()?;}
             2 => {self.run_search()?;}
             3 if self.search_replace_open => {self.run_search()?;}
             _ => {
                 let start=self.search_field_rows();
-                if index>=start {
-                    let result=index-start;
-                    if result<self.results.len() {
-                        self.selected_result=result;
+                if index<start{return Ok(());}
+                self.selected_search_row=index-start;
+                let row=self.search_rows().get(self.selected_search_row).cloned();
+                match row {
+                    Some(SearchRow::File{path,first_match,..}) => {
+                        // Only the chevron is a collapse target. Clicking the
+                        // filename opens its first match (single-click behavior).
+                        if column<=7 {
+                            if !self.search_collapsed.insert(path.clone()) {
+                                self.search_collapsed.remove(&path);
+                            }
+                            self.selected_search_row=self.selected_search_row
+                                .min(self.search_rows().len().saturating_sub(1));
+                        } else {
+                            self.selected_result=first_match;
+                            self.open_result()?;
+                        }
+                    }
+                    Some(SearchRow::Match{result_index}) => {
+                        self.selected_result=result_index;
                         self.open_result()?;
                     }
+                    None => {}
                 }
             }
         }
         Ok(())
+    }
+
+    pub fn search_move(&mut self,down:bool) {
+        let rows=self.search_rows();
+        if rows.is_empty(){return;}
+        self.selected_search_row=if down {
+            (self.selected_search_row+1).min(rows.len()-1)
+        } else {self.selected_search_row.saturating_sub(1)};
+        match &rows[self.selected_search_row] {
+            SearchRow::Match{result_index}=>self.selected_result=*result_index,
+            SearchRow::File{first_match,..}=>self.selected_result=*first_match,
+        }
     }
 
     pub fn replace_matches(&mut self) -> io::Result<usize> {
@@ -410,6 +467,8 @@ impl App {
 
     pub fn run_search(&mut self) -> io::Result<()> {
         self.results = self.workspace.search(&self.search, 500)?;
+        self.search_collapsed.clear();
+        self.selected_search_row=0;
         self.selected_result = 0;
         self.mode = Mode::Normal;
         self.status = format!("{} matching lines", self.results.len());
@@ -571,6 +630,8 @@ impl App {
                     if let Some(row)=self.tree.get(self.selected){if row.entry.directory && row.expanded{self.toggle_tree()?;}}
                 }
                 KeyCode::Char(c) if self.panel==Panel::Source && matches!(c,'s'|'u'|'d'|'c'|'p'|'l'|'r')=>self.git_action(c)?,
+                KeyCode::Down if self.panel == Panel::Search => self.search_move(true),
+                KeyCode::Up if self.panel == Panel::Search => self.search_move(false),
                 KeyCode::Down => {
                     let bound = match self.panel {Panel::Explorer=>self.tree.len(),Panel::Search=>self.results.len(),Panel::Source=>self.git_status.files.len(),Panel::Terminal=>0};
                     if bound > 0 {
@@ -685,9 +746,9 @@ impl App {
                         Panel::Explorer => self.selected = if down {
                             (self.selected + step).min(self.tree.len().saturating_sub(1))
                         } else { self.selected.saturating_sub(3) },
-                        Panel::Search => self.selected_result = if down {
-                            (self.selected_result + step).min(self.results.len().saturating_sub(1))
-                        } else { self.selected_result.saturating_sub(3) },
+                        Panel::Search => {
+                            for _ in 0..3{self.search_move(down);}
+                        },
                         Panel::Source => self.selected_git = if down {
                             (self.selected_git + step).min(self.git_status.files.len().saturating_sub(1))
                         } else { self.selected_git.saturating_sub(3) },

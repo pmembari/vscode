@@ -1,4 +1,4 @@
-use crate::app::{App, GitRow, Mode, Panel};
+use crate::app::{App, GitRow, Mode, Panel, SearchRow};
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -182,9 +182,11 @@ fn draw_activity(frame: &mut Frame<'_>, app: &App, area: Rect) {
         let hover = panel.is_some() && panel == app.hover_activity;
         let bg = if active { HOVER } else if hover { PANEL } else { RAIL };
         let marker = if active && starts { "▌" } else { " " };
-        let glyph = if starts { panel.map(activity_glyph).unwrap_or("") } else { "" };
+        let glyph = if starts && !crate::kitty::enabled() {
+            panel.map(activity_glyph).unwrap_or("")
+        } else { "" };
         let text = if glyph.is_empty() {
-            "     ".to_string()
+            format!("{marker}    ")
         } else {
             format!("{} {:<3}",marker,glyph)
         };
@@ -242,10 +244,55 @@ fn draw_sidebar(frame: &mut Frame<'_>, app: &App, area: Rect) {
             }
             list.push(ListItem::new(format!("  ▾ SEARCH RESULTS     {} matches",app.results.len()))
                 .style(Style::default().fg(FG).bg(HOVER)));
-            for (i,hit) in app.results.iter().enumerate() {
-                let name=format!("  {}:{} {}",hit.path.display(),hit.line+1,hit.preview);
-                list.push(ListItem::new(name).style(Style::default()
-                    .fg(FG).bg(if i==app.selected_result { SELECTED } else { PANEL })));
+            let rows=app.search_rows();
+            for (index,row) in rows.iter().enumerate() {
+                let selected=index==app.selected_search_row;
+                let bg=if selected { SELECTED } else { PANEL };
+                match row {
+                    SearchRow::File{path,count,collapsed,..} => {
+                        let name=path.file_name().unwrap_or_default().to_string_lossy();
+                        let directory=path.parent().unwrap_or(std::path::Path::new(""));
+                        let parent=directory.to_string_lossy();
+                        let indicator=if *collapsed{"▸"}else{"▾"};
+                        list.push(ListItem::new(Line::from(vec![
+                            Span::styled(format!("  {indicator} "),Style::default().fg(FG)),
+                            Span::styled(format!("{name} "),Style::default().fg(ACCENT)
+                                .add_modifier(Modifier::BOLD)),
+                            Span::styled(format!("({count}) "),Style::default().fg(MUTED)),
+                            Span::styled(parent.into_owned(),Style::default().fg(MUTED)),
+                        ])).style(Style::default().bg(if selected {SELECTED}else {HOVER})));
+                    }
+                    SearchRow::Match{result_index} => {
+                        let hit=&app.results[*result_index];
+                        let mut spans=vec![
+                            Span::styled(format!("      {:>4}  ",hit.line+1),
+                                Style::default().fg(MUTED)),
+                        ];
+                        let preview=hit.preview.trim();
+                        // Highlight the actual query, rather than repeating
+                        // the complete path on every matching line.
+                        let matched=preview.to_ascii_lowercase()
+                            .find(&app.search.to_ascii_lowercase());
+                        if let Some(start)=matched {
+                            if preview.is_char_boundary(start) &&
+                                preview.is_char_boundary(start+app.search.len()) {
+                                spans.push(Span::styled(preview[..start].to_string(),
+                                    Style::default().fg(FG)));
+                                spans.push(Span::styled(preview[start..start+app.search.len()].to_string(),
+                                    Style::default().fg(Color::Rgb(255,215,130))
+                                        .bg(Color::Rgb(96,66,21))));
+                                spans.push(Span::styled(preview[start+app.search.len()..].to_string(),
+                                    Style::default().fg(FG)));
+                            } else {
+                                spans.push(Span::styled(preview.to_string(),Style::default().fg(FG)));
+                            }
+                        } else {
+                            spans.push(Span::styled(preview.to_string(),Style::default().fg(FG)));
+                        }
+                        list.push(ListItem::new(Line::from(spans))
+                            .style(Style::default().bg(bg)));
+                    }
+                }
             }
             list
         }
