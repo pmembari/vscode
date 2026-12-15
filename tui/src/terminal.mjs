@@ -25,6 +25,10 @@ export class TerminalWorkbench {
     this.results = [];
     this.selected = 0;
     this.searchQuery = '';
+    this.replaceQuery = '';
+    this.searchField = 'query';
+    this.searchReplaceOpen = false;
+    this.searchBusy = false;
     this.status = 'Ctrl+O Explorer · Ctrl+F Search · Ctrl+S Save · Ctrl+G Git · Ctrl+Q Back';
     this.closed = false;
     this.scrollRow = 0;
@@ -133,7 +137,7 @@ export class TerminalWorkbench {
     this.focus = 'results';
     this.selected = 0;
     this.sidebarOffset = 0;
-    this.status = this.results.length + ' matching lines · Enter to open · Ctrl+F to search again';
+    this.status = this.results.length + ' matching lines · Enter to open · Tab to edit query · Ctrl+H replace';
   }
   async keypress(key) {
     if (this.closed || !key) return;
@@ -184,9 +188,16 @@ export class TerminalWorkbench {
         this.status = await this.workspace.save() ? 'Saved' : 'No document open';
         return this.repaint();
       }
+      if (key.ctrl && key.name === 'h') {
+        this.activeView='search'; this.searchReplaceOpen=true;
+        if(this.panel!=='search-results')this.panel='search-input';
+        this.focus='search';this.searchField='replacement';
+        this.status='Replace: type replacement · Ctrl+Enter replace all · Tab switch fields';
+        return this.repaint();
+      }
       if (key.ctrl && key.name === 'f') {
         this.activeView='search';
-        this.panel = 'search-input'; this.focus = 'search'; this.searchQuery = '';
+        this.panel = 'search-input'; this.focus = 'search'; this.searchField='query';
         this.status = 'Type search text · Enter to search · Esc to cancel';
         return this.repaint();
       }
@@ -212,12 +223,20 @@ export class TerminalWorkbench {
         return this.repaint();
       }
       if (this.focus === 'search') {
-        if (key.name === 'return') await this.runSearch();
-        else if (key.name === 'backspace') this.searchQuery = this.searchQuery.slice(0,-1);
+        if (key.ctrl && key.name === 'return' && this.searchReplaceOpen) {
+          const outcome=await this.workspace.replaceMatches(this.searchQuery,this.replaceQuery);
+          await this.runSearch();
+          this.status='Replaced '+outcome.replacements+' occurrences in '+outcome.files+' files';
+        } else if (key.name === 'return') await this.runSearch();
+        else if (key.name === 'tab') this.searchField=this.searchField==='query'&&this.searchReplaceOpen?'replacement':'query';
+        else if (key.name === 'backspace') this[this.searchField==='query'?'searchQuery':'replaceQuery']=this[this.searchField==='query'?'searchQuery':'replaceQuery'].slice(0,-1);
         else if (!key.ctrl && !key.meta && key.sequence?.length===1 && key.sequence >= ' ') {
-          this.searchQuery += key.sequence;
+          this[this.searchField==='query'?'searchQuery':'replaceQuery'] += key.sequence;
         }
         return this.repaint();
+      }
+      if(this.panel==='search-results' && this.focus==='results' && key.name==='tab') {
+        this.focus='search';this.searchField='query';return this.repaint();
       }
       if (this.focus === 'git') {
         if(key.name==='up')this.selected=Math.max(0,this.selected-1);
@@ -348,6 +367,21 @@ export class TerminalWorkbench {
       }
       if(y>=3&&y<g.h-2&&this.showSidebar&&x<g.editorStart){
         const index=this.sidebarOffset+y-3;
+        if(this.panel==='search-input'||this.panel==='search-results'){
+          if(index===1){this.focus='search';this.searchField='query';return this.repaint();}
+          if(index===2){this.searchReplaceOpen=true;this.focus='search';this.searchField='replacement';return this.repaint();}
+          if(index===3){await this.runSearch();return this.repaint();}
+          if(index===4&&this.searchReplaceOpen){
+            const outcome=await this.workspace.replaceMatches(this.searchQuery,this.replaceQuery);
+            await this.runSearch();this.status='Replaced '+outcome.replacements+' occurrences in '+outcome.files+' files';
+            return this.repaint();
+          }
+          if(index>=6){
+            const match=this.results[index-6];
+            if(match){this.selected=index-6;await this.workspace.open(match.path,match.line);this.focus='editor';this.status='Opened '+match.path+':'+match.line;}
+          }
+          return this.repaint();
+        }
         if(this.panel==='explorer') {
           if(index>=0&&index<this.files.length) {
             this.selected=index;
@@ -369,8 +403,17 @@ export class TerminalWorkbench {
   }
   sidebarEntries() {
     if(this.panel==='commands') return this.commands.search(this.commandQuery).map(e=>e.label);
-    if(this.panel==='search-results') return this.results.map(m=>m.path+':'+m.line+' '+m.preview);
-    if(this.panel==='search-input') return ['Find in files:', this.searchQuery+'█', '', 'Enter: run search', 'Esc: cancel'];
+    if(this.panel==='search-results'||this.panel==='search-input') {
+      const prefix=[
+        'SEARCH',
+        '⌕ '+this.searchQuery+(this.focus==='search'&&this.searchField==='query'?'█':''),
+        this.searchReplaceOpen?'⇄ '+this.replaceQuery+(this.focus==='search'&&this.searchField==='replacement'?'█':''):'Ctrl+H  Show replace',
+        'Enter Search  ·  Tab Field',
+        this.searchReplaceOpen?'Ctrl+Enter Replace all':'Ctrl+F Focus search',
+        '──────── Results ('+this.results.length+') ────────'
+      ];
+      return prefix.concat(this.results.map(m=>m.path+':'+m.line+' '+m.preview));
+    }
     if(this.panel==='git' || this.panel==='git-diff') return this.gitLines || ['Loading git status'];
     return this.files.map(e=>(e.isDirectory()?'▸ ':'  ')+e.name);
   }
@@ -396,20 +439,22 @@ export class TerminalWorkbench {
     lines.push(ACTIVE+WHITE+paint('  '+(tabs || 'Get Started  ·  Open a file from Explorer'),w)+RESTORE);
     const entries=this.panel==='commands'?this.files.map(e=>(e.isDirectory()?'▸ ':'  ')+e.name):this.sidebarEntries();
     const available=Math.max(1,h-5);
-    if(this.selected<this.sidebarOffset)this.sidebarOffset=this.selected;
-    if(this.selected>=this.sidebarOffset+available)this.sidebarOffset=this.selected-available+1;
+    const selectedRow=(this.panel==='search-results'&&this.focus==='results')?this.selected+6:this.selected;
+    if(selectedRow<this.sidebarOffset)this.sidebarOffset=selectedRow;
+    if(selectedRow>=this.sidebarOffset+available)this.sidebarOffset=selectedRow-available+1;
     for(let i=0;i<h-5;i++){
       const n=i+this.sidebarOffset;
       const item=entries[n]??'';
+      const searchSelection=(this.panel==='search-input'||this.panel==='search-results')?n===this.selected+6:n===this.selected;
       const rail=this.kittyGraphics ? '' : activityArtAt(i+3,h);
-      const left=this.showSidebar?paint((n===this.selected && (this.focus==='explorer'||this.focus==='results'||this.focus==='commands')?'› ':'  ')+safe(item),sidebar):'';
+      const left=this.showSidebar?paint((searchSelection && (this.focus==='explorer'||this.focus==='results'||this.focus==='commands')?'› ':'  ')+safe(item),sidebar):'';
       const source=this.panel==='git-diff'?(this.diffLines?.[i+this.scrollRow]??''):(opened?.buffer.line(i+this.scrollRow)??'');
       const lineno=opened?String(i+1+this.scrollRow).padStart(4)+' │ ':'      ';
       const right=paint(lineno+safe(source),main);
       const view=activityViewAt(i+3,h);
       const railCell=paint(view ? (this.activeView===view.id ? '▌' : ' ') + '  ' + rail : '',activity);
       lines.push(PANEL+TEAL+railCell+RESTORE+
-        (this.showSidebar?PANEL+(n===this.selected?TEAL:DIM)+left+RESTORE:'')+
+        (this.showSidebar?PANEL+(searchSelection?TEAL:DIM)+left+RESTORE:'')+
         BG+WHITE+'│ '+right+RESTORE);
     }
     if (this.panel==='commands') {

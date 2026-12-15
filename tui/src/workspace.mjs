@@ -110,6 +110,40 @@ export class LocalWorkspace {
     }
     return matches;
   }
+  async replaceMatches(query, replacement, paths = null) {
+    const matches = await this.search(query, {maxResults: 10000});
+    const selected = paths ? new Set(paths) : null;
+    const groups = new Map();
+    for (const match of matches) {
+      if (selected && !selected.has(match.path)) continue;
+      groups.set(match.path, (groups.get(match.path) || 0) + 1);
+    }
+    const needle = String(query);
+    if (!needle.trim()) return {files:0,replacements:0};
+    let replacements=0,files=0;
+    for (const file of groups.keys()) {
+      const full=this.resolveWithin(file);
+      const physical=await realpath(full);
+      if (physical!==this.root && !physical.startsWith(this.root+sep)) throw new Error('Symlink leaves workspace');
+      const opened=this.documents.find(doc=>doc.path===physical);
+      if(opened?.buffer.dirty) throw new Error('Save edited files before replacing: '+file);
+      const source=await readFile(physical,'utf8');
+      const escaped=needle.split('').map(ch => /[.*+?^${}()|\[\]\\]/.test(ch) ? '\\'+ch : ch).join('');
+      const pattern=new RegExp(escaped,'gi');
+      let count=0;
+      const changed=source.replace(pattern,()=>{count++;return String(replacement);});
+      if(!count)continue;
+      await writeFile(physical,changed,'utf8');
+      if(opened) {
+        const {row,column}=opened.buffer;
+        opened.buffer.dispose();
+        opened.buffer=new DocumentBuffer(changed);
+        opened.buffer.setCursor(row,column);
+      }
+      replacements+=count;files++;
+    }
+    return {files,replacements};
+  }
   async gitCommand(args) {
     return new Promise((resolveCommand, rejectCommand) => {
       const child=spawn('git',args,{cwd:this.root,stdio:['ignore','pipe','pipe']});
