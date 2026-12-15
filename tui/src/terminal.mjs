@@ -16,6 +16,16 @@ const clip = (value, n) => [...String(value)].slice(0, Math.max(0, n)).join('');
 const paint = (text, width) => clip(text, width).padEnd(width);
 const safe = (value) => String(value).replace(/[\x00-\x1f\x7f-\x9f]/g, ' ');
 
+// Compare the previous painted terminal rows, not editor strings. Only
+// changed rows are transmitted through Kitty's PTY on a keystroke.
+export function changedFrameRows(previous, next, reset = false) {
+  const changed = [];
+  for (let i = 0; i < next.length; i++) {
+    if (reset || previous?.[i] !== next[i]) changed.push(i);
+  }
+  return changed;
+}
+
 export class TerminalWorkbench {
   constructor(workspace) {
     this.workspace = new LocalWorkspace(workspace);
@@ -27,6 +37,8 @@ export class TerminalWorkbench {
     this.closed = false;
     this.pending = null;
     this.scrollRow = 0;
+    this.previousFrame = [];
+    this.previousSize = '';
   }
   async run() {
     emitKeypressEvents(process.stdin);
@@ -120,7 +132,19 @@ export class TerminalWorkbench {
     }
     lines.push(PANEL+TEAL+paint('  '+(opened?(opened.buffer.dirty?'● ':'')+opened.name:'Welcome to VS Code TUI'),w)+RESTORE);
     lines.push(PANEL+DIM+paint('  '+safe(this.status),w)+RESTORE);
-    process.stdout.write(CLEAR+lines.join('\n'));
+    const dimensions = `${w}x${h}`;
+    const reset = dimensions !== this.previousSize;
+    const updated = changedFrameRows(this.previousFrame, lines, reset);
+    if (reset) process.stdout.write(CLEAR);
+    if (updated.length) {
+      // Address terminal rows explicitly instead of repainting the entire
+      // workspace. Only the changed lines cross the PTY.
+      process.stdout.write(
+        HIDE + updated.map(i => `\x1b[${i + 1};1H${lines[i]}`).join('')
+      );
+    }
+    this.previousFrame = lines;
+    this.previousSize = dimensions;
     if(opened&&this.focus==='editor'){
       const b=opened.buffer;
       const row=Math.min(h-5,Math.max(0,b.row-this.scrollRow));
