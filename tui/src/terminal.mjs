@@ -222,7 +222,7 @@ export class TerminalWorkbench {
     const h=Math.max(14,process.stdout.rows||28);
     const activity=3;
     const sidebar=this.showSidebar?Math.min(38,Math.max(20,Math.floor(w*.24))):0;
-    const main=w-activity-sidebar-2;
+    const main=Math.max(1,w-activity-sidebar-2);
     const opened=this.workspace.opened;
     const lines=[];
     if(opened) {
@@ -257,12 +257,14 @@ export class TerminalWorkbench {
     if (this.panel==='commands') {
       // Draw a bounded VS Code-style command palette over the workbench, not
       // in place of its Explorer. It never needs a browser or separate process.
-      const width=Math.min(w-8,72);
+      const width=Math.max(16,Math.min(w-8,72));
       const start=Math.max(0,Math.floor((w-width)/2));
       const matches=this.commands.search(this.commandQuery).slice(0,7);
-      const overlay=(text,selected=false)=> {
+      const overlay=(text,selected=false,underlying='')=> {
+        const prefix=' '.repeat(start);
         const content=paint(text,width);
-        return ' '.repeat(start)+(selected?TEAL:WHITE)+ACTIVE+content+RESTORE;
+        const right=' '.repeat(Math.max(0,w-start-width));
+        return PANEL+prefix+(selected?TEAL:WHITE)+ACTIVE+content+RESTORE+PANEL+right+RESTORE;
       };
       const top=4;
       for(let j=0;j<Math.min(9,Math.max(0,h-8));j++){
