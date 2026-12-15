@@ -4,7 +4,7 @@ export function runtimeInfo() {
   return {
     runtime: 'vscode-tui',
     protocol: 1,
-    version: '0.1.0',
+    version: '0.1.1',
     nodeMajor: 22,
     rendering: 'terminal',
     workspaceArgument: true,
