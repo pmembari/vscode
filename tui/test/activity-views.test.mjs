@@ -7,7 +7,7 @@ import {TerminalWorkbench} from '../src/terminal.mjs';
 import {ACTIVITY_VIEWS,RAIL_WIDTH,activityViewAt,activityGlyphAt,activityArtAt,unavailableViewMessage} from '../src/activity-views.mjs';
 import {geometry} from '../src/mouse.mjs';
 
-test('large rail has consistent rendering and hit targets for every VS Code section',()=>{
+test('compact rail uses upstream Codicon IDs and consistent hit targets for every section',()=>{
   const g=geometry(120,50);
   assert.equal(RAIL_WIDTH,6);
   assert.equal(g.activity,RAIL_WIDTH);
@@ -15,11 +15,10 @@ test('large rail has consistent rendering and hit targets for every VS Code sect
     const view=ACTIVITY_VIEWS[i];
     const y=view.id==='settings'?47:4+i*3;
     assert.equal(activityViewAt(y,50)?.id,view.id);
-    assert.equal(activityGlyphAt(y,50),view.glyph);
-    if(view.id==='settings'){
-      assert.equal(activityArtAt(46,50),view.art[0]);
-      assert.equal(activityArtAt(47,50),view.art[1]);
-    } else for (let j=0;j<3;j++) assert.equal(activityArtAt(y-1+j,50),view.art[j]);
+    assert.equal(activityGlyphAt(y,50),view.fallback);
+    assert.equal(activityArtAt(y,50),view.fallback);
+    assert.ok(view.codicon.length > 2);
+    assert.ok(!('art' in view));
   }
   assert.equal(activityViewAt(1,50),null);
   assert.equal(activityViewAt(49,50),null);
@@ -84,4 +83,36 @@ test('Git view reports missing repository rather than showing a false clean stat
     assert.match(t.gitLines.join('\n'),/Source Control unavailable/);
     assert.equal(t.activeView,'source');
   } finally {t.commands.dispose();t.workspace.dispose();await rm(root,{recursive:true,force:true});}
+});
+
+test('unavailable sections preserve the active view and show a useful message',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'vscode-same-view-'));
+  const t=new TerminalWorkbench(root);t.repaint=()=>{};
+  try {
+    await t.refreshFiles();
+    await t.activateView('search');
+    const before=t.activeView;
+    await t.handleMouse({x:2,y:4+3*(28<35?2:3),type:'down',button:0});
+    assert.equal(t.activeView,before);
+    assert.equal(t.lastUnavailable,'debug');
+    assert.match(t.viewAnnouncement,/requires original VS Code services/);
+  } finally {t.commands.dispose();t.workspace.dispose();await rm(root,{recursive:true,force:true});}
+});
+
+test('native terminal snapshot has no box-drawn activity icons',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'vscode-snapshot-'));
+  const t=new TerminalWorkbench(root);
+  let snapshot='';
+  const previous=process.stdout.write;
+  try {
+    t.repaint=TerminalWorkbench.prototype.repaint.bind(t);
+    process.stdout.write=(data)=>{snapshot+=String(data);return true;};
+    t.repaint();
+    for(const shape of ['╭──╮','╰──╯','╭┬─╮','╰┴─╯']) assert.ok(!snapshot.includes(shape),shape);
+    assert.ok(snapshot.includes('VS CODE'));
+  } finally {
+    process.stdout.write=previous;
+    t.commands.dispose();t.workspace.dispose();
+    await rm(root,{recursive:true,force:true});
+  }
 });

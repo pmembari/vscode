@@ -147,3 +147,18 @@ Terminal and Settings explicitly report unavailable until their upstream VS
 Code services have genuine terminal adapters. Git status no longer incorrectly
 reports a clean tree when the workspace is not a Git repository. The test job
 runs only from this fork, on TUI changes, and never invokes TUI Platform.
+
+### Activity bar icon presentation
+
+The temporary three-row Unicode box drawings have been removed. Each view is
+mapped to its original VS Code Codicon ID (from `src/vs/base/common/codicons.ts`)
+and renders as a compact, neutral fallback glyph in terminal-only mode. The
+same registry drives mouse hit testing and availability. The Codicon font is a
+browser asset and is **not** bundled with this Node TUI runtime; graphical
+Kitty icon rasterization is a separate, unimplemented backend, not a feature
+claimed by these tests. The adapter retains the protocol 1 host contract.
+
+Native activity-bar fallback glyphs have no character-drawn borders. In a
+real Kitty session, the current renderer still uses Unicode symbols: Codicon
+asset IDs are defined for future image-based rendering but do not imply that
+a font or PNG has been loaded. The TUI compatibility contract remains v1.

@@ -24,6 +24,7 @@ export function runtimeInfo() {
       commandPalette: true,
       activityBar: true,
       activityViewRouting: true,
+      codiconIdentityMapping: true,
       editorTabs: true,
       statusBar: true,
       mouseInput: true,

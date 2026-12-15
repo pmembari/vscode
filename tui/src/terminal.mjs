@@ -35,6 +35,7 @@ export class TerminalWorkbench {
     this.mouseDecoder = new SgrMouseDecoder();
     this.activeView = 'explorer';
     this.lastUnavailable = null;
+    this.viewAnnouncement = '';
     this.commands = new TerminalCommands([
       ['tui.explorer','View: Explorer',()=>this.keypress({ctrl:true,name:'o'})],
       ['tui.search','Search: Find in Files',()=>this.keypress({ctrl:true,name:'f'})],
@@ -104,9 +105,11 @@ export class TerminalWorkbench {
     if (!view.available) {
       this.lastUnavailable=id;
       this.status=unavailableViewMessage(view);
+      this.viewAnnouncement=this.status;
       return false;
     }
     this.lastUnavailable=null;
+    this.viewAnnouncement='';
     this.activeView=id;
     if(id==='explorer') await this.keypress({ctrl:true,name:'o'});
     if(id==='search') await this.keypress({ctrl:true,name:'f'});
@@ -366,7 +369,7 @@ export class TerminalWorkbench {
       const lineno=opened?String(i+1+this.scrollRow).padStart(4)+' │ ':'      ';
       const right=paint(lineno+safe(source),main);
       const view=activityViewAt(i+3,h);
-      const railCell=paint(view ? (this.activeView===view.id ? '▌' : ' ') + ' ' + rail : '',activity);
+      const railCell=paint(view ? (this.activeView===view.id ? '▌' : ' ') + '  ' + rail : '',activity);
       lines.push(PANEL+TEAL+railCell+RESTORE+
         (this.showSidebar?PANEL+(n===this.selected?TEAL:DIM)+left+RESTORE:'')+
         BG+WHITE+'│ '+right+RESTORE);
