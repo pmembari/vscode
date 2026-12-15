@@ -30,9 +30,9 @@ test('Explorer and editor clicks open files and set cursor',async()=>{
   await mkdir(join(root,'folder'));
   await writeFile(join(root,'folder','file.ts'),'one\ntwo\n');
   await t.refreshFiles();
-  await t.handleMouse({x:4,y:3,type:'down',button:0});
+  await t.handleMouse({x:geometry().activity+1,y:3,type:'down',button:0});
   assert.equal(t.folder,'folder');
-  await t.handleMouse({x:4,y:3,type:'down',button:0});
+  await t.handleMouse({x:geometry().activity+1,y:3,type:'down',button:0});
   assert.equal(t.workspace.opened.name,'folder/file.ts');
   const g=geometry(process.stdout.columns,process.stdout.rows,true,null);
   await t.handleMouse({x:g.editorStart+7,y:4,type:'down',button:0});

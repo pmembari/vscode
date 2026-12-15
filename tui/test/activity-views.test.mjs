@@ -64,11 +64,13 @@ test('mouse clicks route all available rail sections using same geometry',async(
   const t=new TerminalWorkbench(root);t.repaint=()=>{};
   try {
     await t.refreshFiles();
+    const h=Math.max(14,process.stdout.rows||28);
+    const step=h<35?2:3;
     for(const [i,panel] of [[0,'explorer'],[1,'search-input'],[2,'git']]) {
-      await t.handleMouse({x:2,y:4+i*3,type:'down',button:0});
+      await t.handleMouse({x:2,y:4+i*step,type:'down',button:0});
       assert.equal(t.panel,panel);
     }
-    await t.handleMouse({x:2,y:13,type:'down',button:0});
+    await t.handleMouse({x:2,y:4+3*step,type:'down',button:0});
     assert.equal(t.lastUnavailable,'debug');
   }finally{t.commands.dispose();t.workspace.dispose();await rm(root,{recursive:true,force:true});}
 });
