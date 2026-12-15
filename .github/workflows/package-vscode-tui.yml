@@ -28,9 +28,12 @@ jobs:
       - name: Build bundled terminal runtime once
         working-directory: tui
         run: npm run package:release
-      - name: Test editor adapter without rebuilding
+      - name: Test adapter and host contract without rebuilding
         working-directory: tui
         run: npm test
+      - name: Verify release artifact compatibility
+        working-directory: tui
+        run: node --test test/release-compatibility.test.mjs
       - name: Publish manual release for TUI Platform
         uses: softprops/action-gh-release@v2
         with:

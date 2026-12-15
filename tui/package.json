@@ -12,7 +12,9 @@
     "package:release": "npm run build && node scripts/package-release.mjs",
     "start": "node dist/vscode-tui.mjs",
     "dev": "node bin/vscode-tui.mjs",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "test:compat": "node --test test/host-compatibility.test.mjs",
+    "test:release": "npm run package:release && node --test test/release-compatibility.test.mjs"
   },
   "engines": {
     "node": ">=22"

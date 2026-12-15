@@ -79,3 +79,27 @@ workbench. The runtime manifest explicitly reports current functionality.
 ## Upstream command primitives
 
 F1 or Ctrl+P opens the terminal command palette. It uses the original VS Code CommandsRegistry and fuzzy matcher; Editor: Inspect Word uses the original word helper. Only registered terminal actions are available. This is not the full workbench command service or language server integration.
+
+## Self-contained TUI Platform compatibility tests
+
+VS Code TUI is developed and tested exclusively in this repository. TUI Platform
+is an external consumer, not a required test environment.
+
+Run from tui/:
+
+```bash
+npm run build
+npm test
+npm run test:compat
+npm run test:release
+```
+
+The compatibility tests verify bundled CLI metadata, protocol 1, the dedicated
+app ID, terminal-only invocation behavior, and accurate capability declarations.
+The release checks verify its one-file archive, manifest, and SHA-256 integrity.
+All checks run without a TUI Platform checkout, running Kitty, Electron, or
+code-server. They do not prove full VS Code feature parity or graphical UI fidelity.
+
+Future work should focus on translating original VS Code services and views
+to native terminal rendering. If host compatibility changes, test the contract
+here before requesting any TUI Platform modifications.
