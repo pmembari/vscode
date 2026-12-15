@@ -2,6 +2,7 @@
 import { emitKeypressEvents } from 'node:readline';
 import { LocalWorkspace } from './workspace.mjs';
 import { TerminalCommands, wordAtCursor } from './services.mjs';
+import { SgrMouseDecoder, geometry, tabHit } from './mouse.mjs';
 
 const CLEAR = '\x1b[2J\x1b[H', HIDE = '\x1b[?25l', SHOW = '\x1b[?25h';
 const RESTORE = '\x1b[0m', BG = '\x1b[48;2;16;21;28m', PANEL = '\x1b[48;2;23;29;37m';
@@ -28,6 +29,9 @@ export class TerminalWorkbench {
     this.sidebarOffset = 0;
     this.commandQuery = '';
     this.showSidebar = true;
+    this.sidebarWidth = null;
+    this.dragSidebar = false;
+    this.mouseDecoder = new SgrMouseDecoder();
     this.commands = new TerminalCommands([
       ['tui.explorer','View: Explorer',()=>this.keypress({ctrl:true,name:'o'})],
       ['tui.search','Search: Find in Files',()=>this.keypress({ctrl:true,name:'f'})],
@@ -45,12 +49,16 @@ export class TerminalWorkbench {
     emitKeypressEvents(process.stdin);
     process.stdin.setRawMode(true);
     process.stdin.resume();
-    process.stdout.write('\x1b[?1049h' + HIDE);
+    process.stdout.write('\x1b[?1049h\x1b[?1000h\x1b[?1002h\x1b[?1006h' + HIDE);
     try {
       await this.refreshFiles();
       this.repaint();
       this.handle = (_, key) => { void this.keypress(key); };
       process.stdin.on('keypress', this.handle);
+      this.mouseInput = data => {
+        for(const event of this.mouseDecoder.feed(data)) void this.handleMouse(event);
+      };
+      process.stdin.on('data',this.mouseInput);
       this.resize = () => this.repaint();
       process.stdout.on('resize', this.resize);
     } catch (error) {
@@ -209,6 +217,98 @@ export class TerminalWorkbench {
     } catch(error) { this.status='Error: '+safe(error.message); }
     this.repaint();
   }
+  async handleMouse(event) {
+    if(this.closed)return;
+    const g=geometry(process.stdout.columns,process.stdout.rows,this.showSidebar,this.sidebarWidth);
+    const {x,y,type}=event;
+    try {
+      if(type==='up') {this.dragSidebar=false;return;}
+      if(type==='drag'&&this.dragSidebar) {
+        this.sidebarWidth=Math.max(12,Math.min(g.w-g.activity-12,x-g.activity));
+        return this.repaint();
+      }
+      if(type==='wheel') {
+        const panel=x<g.editorStart?'sidebar':'editor';
+        if(panel==='editor'&&this.workspace.opened)
+          this.scrollRow=Math.max(0,Math.min(this.workspace.opened.buffer.lineCount-1,this.scrollRow+event.delta*3));
+        else this.sidebarOffset=Math.max(0,this.sidebarOffset+event.delta*3);
+        return this.repaint();
+      }
+      if(type!=='down'||event.button!==0)return;
+      if(this.panel==='commands') {
+        const width=Math.max(16,Math.min(g.w-8,72)),start=Math.floor((g.w-width)/2);
+        if(x>=start&&x<start+width&&y>=6&&y<13) {
+          const index=y-6,match=this.commands.search(this.commandQuery)[index];
+          if(match) {
+            this.selected=index;
+            this.panel='explorer';
+            this.focus=this.workspace.opened?'editor':'explorer';
+            await this.commands.execute(match.id);
+          }
+          return this.repaint();
+        }
+      }
+      if(y===0) {
+        const text='  VS CODE  |  File  Edit  Selection  View  Go  Run  Terminal  Help';
+        const menuFilters={File:'File:',Edit:'Editor:',Selection:'Editor:',
+          View:'View:',Go:'Explorer:'};
+        for(const name of ['File','Edit','Selection','View','Go','Run','Terminal','Help']){
+          const start=text.indexOf(name);
+          if(x>=start&&x<start+name.length) {
+            if(Object.hasOwn(menuFilters,name)){
+              await this.keypress({ctrl:true,name:'p'});
+              this.commandQuery=menuFilters[name];
+              this.selected=0;
+              this.status=name+' commands · Enter to run · Esc to close';
+            } else this.status=name+' menu has no native actions yet';
+            return this.repaint();
+          }
+        }
+      }
+      if(y===2) {
+        const target=tabHit(this.workspace.documents,x);
+        if(target) {
+          if(target.close) {
+            try {this.workspace.closeTab(target.index);}
+            catch(error) {this.status=error.message;}
+          } else this.workspace.activate(target.index);
+          this.focus=this.workspace.opened?'editor':'explorer';
+        }
+        return this.repaint();
+      }
+      if(y>=3&&y<g.h-2&&x===g.activity+g.sidebar&&this.showSidebar){
+        this.dragSidebar=true;return;
+      }
+      if(y>=3&&y<g.h-2&&x<g.activity) {
+        const rail=y-3;
+        if(rail===0)await this.keypress({ctrl:true,name:'o'});
+        else if(rail===1)await this.keypress({ctrl:true,name:'f'});
+        else if(rail===2)await this.keypress({ctrl:true,name:'g'});
+        else if(rail===5)await this.keypress({ctrl:true,name:'p'});
+        else this.status='This view is not yet available in VS Code TUI';
+        return this.repaint();
+      }
+      if(y>=3&&y<g.h-2&&this.showSidebar&&x<g.editorStart){
+        const index=this.sidebarOffset+y-3;
+        if(this.panel==='explorer') {
+          if(index>=0&&index<this.files.length) {
+            this.selected=index;
+            await this.enterExplorer();
+          }
+        } else if(this.panel==='search-results'){
+          const match=this.results[index];
+          if(match){await this.workspace.open(match.path,match.line);this.focus='editor';}
+        } else if(this.panel==='git')this.focus='git';
+        return this.repaint();
+      }
+      if(y>=3&&y<g.h-2&&x>=g.editorStart&&this.workspace.opened){
+        const b=this.workspace.opened.buffer;
+        b.setCursor(this.scrollRow+y-3,Math.max(0,x-g.editorStart-6));
+        this.focus='editor';
+        return this.repaint();
+      }
+    } catch(error){this.status='Error: '+safe(error.message);this.repaint();}
+  }
   sidebarEntries() {
     if(this.panel==='commands') return this.commands.search(this.commandQuery).map(e=>e.label);
     if(this.panel==='search-results') return this.results.map(m=>m.path+':'+m.line+' '+m.preview);
@@ -220,8 +320,7 @@ export class TerminalWorkbench {
     if (this.closed) return;
     const w=Math.max(40,process.stdout.columns||100);
     const h=Math.max(14,process.stdout.rows||28);
-    const activity=3;
-    const sidebar=this.showSidebar?Math.min(38,Math.max(20,Math.floor(w*.24))):0;
+    const {activity,sidebar}=geometry(w,h,this.showSidebar,this.sidebarWidth);
     const main=Math.max(1,w-activity-sidebar-2);
     const opened=this.workspace.opened;
     const lines=[];
@@ -235,7 +334,7 @@ export class TerminalWorkbench {
       this.panel==='git'?'SOURCE CONTROL':this.panel==='search-input'?'SEARCH':'SEARCH RESULTS';
     lines.push(PANEL+WHITE+paint('  '+label+'     Ctrl+P Commands  Ctrl+B Sidebar  Ctrl+Tab Tabs',w)+RESTORE);
     const tabs=this.workspace.documents.map((doc,index)=>
-      (doc===opened?'▰ ':'▱ ')+(doc.buffer.dirty?'● ':'')+doc.name.split('/').at(-1)).join('  ');
+      (doc===opened?'▰ ':'▱ ')+(doc.buffer.dirty?'● ':'')+doc.name.split('/').at(-1)+' ×').join('  ');
     lines.push(ACTIVE+WHITE+paint('  '+(tabs || 'Get Started  ·  Open a file from Explorer'),w)+RESTORE);
     const entries=this.panel==='commands'?this.files.map(e=>(e.isDirectory()?'▸ ':'  ')+e.name):this.sidebarEntries();
     const available=Math.max(1,h-5);
@@ -290,11 +389,12 @@ export class TerminalWorkbench {
     if(this.closed)return;
     this.closed=true;
     this.commands.dispose();
+    if(this.mouseInput)process.stdin.off('data',this.mouseInput);
     this.workspace.dispose();
     if(this.handle)process.stdin.off('keypress',this.handle);
     if(this.resize)process.stdout.off('resize',this.resize);
     if(process.stdin.isTTY)process.stdin.setRawMode(false);
     process.stdin.pause();
-    process.stdout.write(RESTORE+SHOW+'\x1b[?1049l');
+    process.stdout.write(RESTORE+SHOW+'\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?1049l');
   }
 }

@@ -118,3 +118,13 @@ This is a **terminal-native representation**, not the original DOM workbench
 or extension host. Rail icons are currently visual markers; do not interpret
 them as implemented clickable Debug/Extensions views. Syntax highlighting,
 IntelliSense and mouse event routing are not yet integrated.
+
+## Native mouse milestone
+
+Kitty SGR mouse events (1006) are enabled while the workbench is active and
+disabled on exit. Left-click Explorer files/folders, search results, tabs and
+the editor; wheel-scroll the active region; drag the sidebar boundary to resize.
+Activity rail clicks select Explorer, Search, Source Control, or command palette
+where implemented. Unsupported icons show a status message instead of
+pretending to launch extension/debug functionality. Mouse events are decoded,
+bounded and tested directly here without a TUI Platform checkout.
