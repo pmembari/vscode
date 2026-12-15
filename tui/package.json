@@ -7,11 +7,12 @@
     "vscode-tui": "./bin/vscode-tui.mjs"
   },
   "scripts": {
-    "start": "node bin/vscode-tui.mjs",
-    "test": "node --test test/*.test.mjs",
-    "build": "esbuild src/core.ts --bundle --platform=node --format=esm --outfile=generated/core.mjs --tsconfig=tsconfig.json",
-    "prestart": "npm run build",
-    "pretest": "npm run build"
+    "build:core": "esbuild src/core.ts --bundle --platform=node --format=esm --target=node22 --outfile=generated/core.mjs --tsconfig=tsconfig.json",
+    "build": "npm run build:core && esbuild bin/vscode-tui.mjs --bundle --platform=node --format=esm --target=node22 --legal-comments=inline --outfile=dist/vscode-tui.mjs",
+    "package:release": "npm run build && node scripts/package-release.mjs",
+    "start": "node dist/vscode-tui.mjs",
+    "dev": "node bin/vscode-tui.mjs",
+    "test": "node --test test/*.test.mjs"
   },
   "engines": {
     "node": ">=22"
