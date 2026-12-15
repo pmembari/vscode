@@ -36,7 +36,7 @@ test('workbench grouped search click collapses then opens correct line',async()=
   await t.refreshFiles();await t.activateView('search');
   t.searchQuery='needle';await t.runSearch();t.sidebarEntries();
   assert.equal(t.searchRows[0].kind,'file');
-  await t.handleMouse({x:8,y:9,type:'down',button:0});
+  await t.handleMouse({x:7,y:9,type:'down',button:0});
   assert.equal(t.collapsedSearchFiles.has('a.ts'),true);
   t.sidebarEntries();
   assert.equal(t.searchRows[1].kind,'file');

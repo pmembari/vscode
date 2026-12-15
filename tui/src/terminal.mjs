@@ -476,13 +476,18 @@ export class TerminalWorkbench {
             return this.repaint();
           }
           if(index>=6){
+            // Group headings use the chevron as their toggle hit target. The
+            // remaining heading area opens the first matching location, which
+            // also preserves earlier single-click Search behavior.
+            if(!this.searchRows.length)this.sidebarEntries();
             const row=this.searchRows[index-6];
-            if(row?.kind==='file'){
+            if(row?.kind==='file'&&x<=g.activity+2){
               if(this.collapsedSearchFiles.has(row.path))this.collapsedSearchFiles.delete(row.path);
               else this.collapsedSearchFiles.add(row.path);
-            } else if(row?.kind==='match'){
-              const match=this.results[row.resultIndex];
-              if(match){this.selected=row.resultIndex;await this.workspace.open(match.path,match.line);this.focus='editor';this.status='Opened '+match.path+':'+match.line;}
+            } else if(row?.kind==='match'||row?.kind==='file'){
+              const match=row.kind==='match'?this.results[row.resultIndex]:
+                this.results.find(r=>r.path===row.path);
+              if(match){this.selected=this.results.indexOf(match);await this.workspace.open(match.path,match.line);this.focus='editor';this.status='Opened '+match.path+':'+match.line;}
             }
           }
           return this.repaint();
