@@ -4,6 +4,8 @@ import {TerminalInputRouter} from '../src/input-router.mjs';
 import {TerminalWorkbench} from '../src/terminal.mjs';
 import {mkdtemp,writeFile,rm} from 'node:fs/promises';
 import {join} from 'node:path';import {tmpdir} from 'node:os';
+import {PassThrough} from 'node:stream';
+import {emitKeypressEvents} from 'node:readline';
 
 test('SGR mouse sequences split across arbitrary chunks never become keyboard text',()=>{
  const keys=[],mouse=[];
@@ -52,4 +54,25 @@ test('routed mouse interactions do not corrupt Search query',async()=>{
   assert.equal(workbench.searchQuery.includes(';'),false);
   router.close();
  }finally{workbench.commands.dispose();workbench.workspace.dispose();await rm(root,{recursive:true,force:true});}
+});
+
+test('real readline stream receives only keys after raw Kitty traffic is demultiplexed',()=>{
+ const keys=[],mouse=[];
+ const keyboard=new PassThrough();
+ emitKeypressEvents(keyboard);
+ keyboard.on('keypress',(text,key)=>keys.push({text,name:key.name}));
+ keyboard.resume();
+ const router=new TerminalInputRouter({
+   onKeyboard:chunk=>keyboard.write(chunk),
+   onMouse:event=>mouse.push(event)
+ });
+ const ESC=String.fromCharCode(27);
+ for(const chunk of ['fi',ESC,'[<0;2;8','M','nd',ESC+'[<0;2;8m',ESC+'[?25l']){
+   router.feed(chunk);
+ }
+ assert.equal(keys.map(key=>key.text).join(''),'find');
+ assert.equal(mouse.length,2);
+ assert.equal(mouse[0].type,'down');
+ assert.equal(mouse[1].type,'up');
+ router.close();keyboard.destroy();
 });
