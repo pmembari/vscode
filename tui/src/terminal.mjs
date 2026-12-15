@@ -6,6 +6,8 @@ import { TerminalCommands, wordAtCursor } from './services.mjs';
 const CLEAR = '\x1b[2J\x1b[H', HIDE = '\x1b[?25l', SHOW = '\x1b[?25h';
 const RESTORE = '\x1b[0m', BG = '\x1b[48;2;16;21;28m', PANEL = '\x1b[48;2;23;29;37m';
 const TEAL = '\x1b[38;2;94;234;212m', DIM = '\x1b[38;2;160;170;184m', WHITE = '\x1b[38;2;229;231;235m';
+const ACTIVE = '\x1b[48;2;31;36;44m';
+const BLUE = '\x1b[48;2;0;122;204m';
 const clip = (value, n) => [...String(value)].slice(0, Math.max(0, n)).join('');
 const paint = (text, width) => clip(text, width).padEnd(width);
 const safe = (value) => String(value).replace(/[\x00-\x1f\x7f-\x9f]/g, ' ');
@@ -25,6 +27,7 @@ export class TerminalWorkbench {
     this.scrollRow = 0;
     this.sidebarOffset = 0;
     this.commandQuery = '';
+    this.showSidebar = true;
     this.commands = new TerminalCommands([
       ['tui.explorer','View: Explorer',()=>this.keypress({ctrl:true,name:'o'})],
       ['tui.search','Search: Find in Files',()=>this.keypress({ctrl:true,name:'f'})],
@@ -96,6 +99,25 @@ export class TerminalWorkbench {
     if (this.closed || !key) return;
     try {
       if (key.ctrl && key.name === 'q') return this.close();
+      if (key.ctrl && key.name === 'tab') {
+        this.workspace.cycleTab(key.shift ? -1 : 1);
+        this.focus = this.workspace.opened ? 'editor' : 'explorer';
+        return this.repaint();
+      }
+      if (key.ctrl && key.name === 'w') {
+        try {
+          this.workspace.closeTab();
+          this.status = 'Tab closed';
+        } catch (error) {
+          this.status = error.message;
+        }
+        this.focus = this.workspace.opened ? 'editor' : 'explorer';
+        return this.repaint();
+      }
+      if (key.ctrl && key.name === 'b') {
+        this.showSidebar = !this.showSidebar;
+        return this.repaint();
+      }
       if (key.name === 'f1' || (key.ctrl && key.name === 'p')) {
         this.panel='commands'; this.focus='commands'; this.commandQuery='';
         this.selected=0; this.sidebarOffset=0;
@@ -198,46 +220,57 @@ export class TerminalWorkbench {
     if (this.closed) return;
     const w=Math.max(40,process.stdout.columns||100);
     const h=Math.max(14,process.stdout.rows||28);
-    const sidebar=Math.min(38,Math.max(20,Math.floor(w*.27)));
-    const main=w-sidebar-3;
+    const activity=3;
+    const sidebar=this.showSidebar?Math.min(38,Math.max(20,Math.floor(w*.24))):0;
+    const main=w-activity-sidebar-2;
     const opened=this.workspace.opened;
     const lines=[];
     if(opened) {
-      const visible=Math.max(1,h-4);
+      const visible=Math.max(1,h-5);
       if(opened.buffer.row<this.scrollRow) this.scrollRow=opened.buffer.row;
       if(opened.buffer.row>=this.scrollRow+visible) this.scrollRow=opened.buffer.row-visible+1;
     } else this.scrollRow=0;
-    lines.push(PANEL+TEAL+paint('  VS CODE  /  TERMINAL WORKBENCH',w)+RESTORE);
+    lines.push(PANEL+TEAL+paint('  VS CODE  |  File  Edit  Selection  View  Go  Run  Terminal  Help',w)+RESTORE);
     const label=this.panel==='commands'?'COMMAND PALETTE · '+this.commandQuery+'█':this.panel==='explorer'?'EXPLORER · '+this.folder:
       this.panel==='git'?'SOURCE CONTROL':this.panel==='search-input'?'SEARCH':'SEARCH RESULTS';
-    lines.push(PANEL+WHITE+paint('  '+label+'     Ctrl+O Explorer   Ctrl+F Search   Ctrl+G Git',w)+RESTORE);
+    lines.push(PANEL+WHITE+paint('  '+label+'     Ctrl+P Commands  Ctrl+B Sidebar  Ctrl+Tab Tabs',w)+RESTORE);
+    const tabs=this.workspace.documents.map((doc,index)=>
+      (doc===opened?'▰ ':'▱ ')+(doc.buffer.dirty?'● ':'')+doc.name.split('/').at(-1)).join('  ');
+    lines.push(ACTIVE+WHITE+paint('  '+(tabs || 'Get Started  ·  Open a file from Explorer'),w)+RESTORE);
     const entries=this.sidebarEntries();
-    const available=Math.max(1,h-4);
+    const available=Math.max(1,h-5);
     if(this.selected<this.sidebarOffset)this.sidebarOffset=this.selected;
     if(this.selected>=this.sidebarOffset+available)this.sidebarOffset=this.selected-available+1;
-    for(let i=0;i<h-4;i++){
+    for(let i=0;i<h-5;i++){
       const n=i+this.sidebarOffset;
       const item=entries[n]??'';
-      const left=paint((n===this.selected && (this.focus==='explorer'||this.focus==='results'||this.focus==='commands')?'› ':'  ')+safe(item),sidebar);
+      const rail=['▣','⌕','⑂','▷','⬡','⚙'][i] || ' ';
+      const left=this.showSidebar?paint((n===this.selected && (this.focus==='explorer'||this.focus==='results'||this.focus==='commands')?'› ':'  ')+safe(item),sidebar):'';
       const source=opened?.buffer.line(i+this.scrollRow)??'';
       const lineno=opened?String(i+1+this.scrollRow).padStart(4)+' │ ':'      ';
       const right=paint(lineno+safe(source),main);
-      lines.push(PANEL+(n===this.selected?TEAL:DIM)+left+RESTORE+BG+WHITE+'│ '+right+RESTORE);
+      const railCell=paint(rail,activity);
+      lines.push(PANEL+TEAL+railCell+RESTORE+
+        (this.showSidebar?PANEL+(n===this.selected?TEAL:DIM)+left+RESTORE:'')+
+        BG+WHITE+'│ '+right+RESTORE);
     }
-    lines.push(PANEL+TEAL+paint('  '+(opened?(opened.buffer.dirty?'● ':'')+opened.name:'Welcome to VS Code TUI'),w)+RESTORE);
     lines.push(PANEL+DIM+paint('  '+safe(this.status),w)+RESTORE);
+    const language=opened?(opened.name.split('.').at(-1) || 'Plain Text'):'Plain Text';
+    const position=opened?'Ln '+(opened.buffer.row+1)+', Col '+(opened.buffer.column+1):'';
+    lines.push(BLUE+WHITE+paint('  ◇ VS Code TUI    '+position+'     UTF-8     '+language+'    Ctrl+Q Back',w)+RESTORE);
     process.stdout.write(CLEAR+lines.join('\n'));
     if(opened&&this.focus==='editor'){
       const b=opened.buffer;
-      const row=Math.min(h-5,Math.max(0,b.row-this.scrollRow));
-      const col=Math.min(w,Math.max(1,sidebar+3+6+b.column));
-      process.stdout.write(`\x1b[${row+3};${col+1}H`+SHOW);
+      const row=Math.min(h-6,Math.max(0,b.row-this.scrollRow));
+      const col=Math.min(w,Math.max(1,activity+sidebar+2+6+b.column));
+      process.stdout.write(`\x1b[${row+4};${col+1}H`+SHOW);
     } else process.stdout.write(HIDE);
   }
   close() {
     if(this.closed)return;
     this.closed=true;
     this.commands.dispose();
+    this.workspace.dispose();
     if(this.handle)process.stdin.off('keypress',this.handle);
     if(this.resize)process.stdout.off('resize',this.resize);
     if(process.stdin.isTTY)process.stdin.setRawMode(false);
