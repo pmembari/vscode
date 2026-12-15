@@ -1,4 +1,4 @@
-use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize, PtySystem};
+use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -90,7 +90,7 @@ impl TerminalSession {
         let rows=rows.max(2);let cols=cols.max(10);
         if self.rows==rows && self.cols==cols{return Ok(());}
         self.master.resize(PtySize { rows,cols,pixel_width:0,pixel_height:0 }).map_err(as_io)?;
-        self.parser.screen_mut().set_size(rows,cols);
+        self.parser.set_size(rows,cols);
         self.rows=rows;self.cols=cols;Ok(())
     }
     pub fn rows(&self)->Vec<String> {
