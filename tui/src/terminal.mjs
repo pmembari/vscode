@@ -118,6 +118,15 @@ export class TerminalWorkbench {
     if(id==='source') await this.keypress({ctrl:true,name:'g'});
     return true;
   }
+  gitPathFromStatus(line) {
+    if(!line||line.startsWith('##')||line.length<4)return null;
+    const name=line.slice(3).trim();
+    return name.includes(' -> ')?name.split(' -> ').at(-1):name;
+  }
+  async refreshGit() {
+    this.gitLines=(await this.workspace.gitStatus()).split('\n').filter(Boolean);
+    this.selected=Math.min(this.selected,Math.max(0,this.gitLines.length-1));
+  }
   async runSearch() {
     this.results = await this.workspace.search(this.searchQuery);
     this.panel = 'search-results';
@@ -191,11 +200,13 @@ export class TerminalWorkbench {
       }
       if (key.ctrl && key.name === 'g') {
         this.activeView='source';
-        this.panel = 'git'; this.focus = 'git'; this.gitLines = (await this.workspace.gitStatus()).split('\n');
-        this.status='Git status · Ctrl+O Explorer · Ctrl+F Search';
+        this.panel = 'git'; this.focus = 'git'; this.selected=0;
+        await this.refreshGit();
+        this.status='Git: ↑↓ select · A stage · U unstage · Enter diff · R refresh';
         return this.repaint();
       }
       if (key.name === 'escape') {
+        if(this.panel==='git-diff'){this.panel='git';this.focus='git';return this.repaint();}
         this.panel = 'explorer';
         this.focus = this.workspace.opened ? 'editor' : 'explorer';
         return this.repaint();
@@ -206,6 +217,30 @@ export class TerminalWorkbench {
         else if (!key.ctrl && !key.meta && key.sequence?.length===1 && key.sequence >= ' ') {
           this.searchQuery += key.sequence;
         }
+        return this.repaint();
+      }
+      if (this.focus === 'git') {
+        if(key.name==='up')this.selected=Math.max(0,this.selected-1);
+        else if(key.name==='down')this.selected=Math.min(Math.max(0,(this.gitLines?.length||1)-1),this.selected+1);
+        else if(key.name==='r')await this.refreshGit();
+        else if(['a','u','return'].includes(key.name)){
+          const path=this.gitPathFromStatus(this.gitLines?.[this.selected]||'');
+          if(!path)this.status='Select a changed file, not the branch heading';
+          else if(key.name==='a'){
+            await this.workspace.gitStage(path);await this.refreshGit();this.status='Staged '+path;
+          }else if(key.name==='u'){
+            await this.workspace.gitUnstage(path);await this.refreshGit();this.status='Unstaged '+path;
+          }else{
+            this.diffLines=(await this.workspace.gitDiff(path)).split('\n');
+            this.diffPath=path;this.panel='git-diff';this.focus='git-diff';this.scrollRow=0;
+            this.status='Diff: '+path+' · Esc to Source Control';
+          }
+        }
+        return this.repaint();
+      }
+      if(this.focus==='git-diff'){
+        if(key.name==='up')this.scrollRow=Math.max(0,this.scrollRow-1);
+        if(key.name==='down')this.scrollRow=Math.min(Math.max(0,(this.diffLines?.length||1)-1),this.scrollRow+1);
         return this.repaint();
       }
       if (this.focus === 'explorer' || this.focus === 'results') {
@@ -254,6 +289,7 @@ export class TerminalWorkbench {
         return this.repaint();
       }
       if(type==='wheel') {
+        if(this.panel==='git-diff'&&x>=g.editorStart){this.scrollRow=Math.max(0,this.scrollRow+event.delta*3);return this.repaint();}
         const panel=x<g.editorStart?'sidebar':'editor';
         if(panel==='editor'&&this.workspace.opened)
           this.scrollRow=Math.max(0,Math.min(this.workspace.opened.buffer.lineCount-1,this.scrollRow+event.delta*3));
@@ -320,7 +356,7 @@ export class TerminalWorkbench {
         } else if(this.panel==='search-results'){
           const match=this.results[index];
           if(match){await this.workspace.open(match.path,match.line);this.focus='editor';}
-        } else if(this.panel==='git')this.focus='git';
+        } else if(this.panel==='git') {this.focus='git';this.selected=Math.min(index,Math.max(0,(this.gitLines?.length||1)-1));}
         return this.repaint();
       }
       if(y>=3&&y<g.h-2&&x>=g.editorStart&&this.workspace.opened){
@@ -335,7 +371,7 @@ export class TerminalWorkbench {
     if(this.panel==='commands') return this.commands.search(this.commandQuery).map(e=>e.label);
     if(this.panel==='search-results') return this.results.map(m=>m.path+':'+m.line+' '+m.preview);
     if(this.panel==='search-input') return ['Find in files:', this.searchQuery+'█', '', 'Enter: run search', 'Esc: cancel'];
-    if(this.panel==='git') return this.gitLines || ['Loading git status'];
+    if(this.panel==='git' || this.panel==='git-diff') return this.gitLines || ['Loading git status'];
     return this.files.map(e=>(e.isDirectory()?'▸ ':'  ')+e.name);
   }
   repaint() {
@@ -346,14 +382,14 @@ export class TerminalWorkbench {
     const main=Math.max(1,w-activity-sidebar-2);
     const opened=this.workspace.opened;
     const lines=[];
-    if(opened) {
+    if(opened && this.panel!=='git-diff') {
       const visible=Math.max(1,h-5);
       if(opened.buffer.row<this.scrollRow) this.scrollRow=opened.buffer.row;
       if(opened.buffer.row>=this.scrollRow+visible) this.scrollRow=opened.buffer.row-visible+1;
     } else this.scrollRow=0;
     lines.push(PANEL+TEAL+paint('  VS CODE  |  File  Edit  Selection  View  Go  Run  Terminal  Help',w)+RESTORE);
     const label=this.panel==='commands'?'COMMAND PALETTE · '+this.commandQuery+'█':this.panel==='explorer'?'EXPLORER · '+this.folder:
-      this.panel==='git'?'SOURCE CONTROL':this.panel==='search-input'?'SEARCH':'SEARCH RESULTS';
+      this.panel==='git'?'SOURCE CONTROL':this.panel==='git-diff'?'DIFF · '+this.diffPath:this.panel==='search-input'?'SEARCH':'SEARCH RESULTS';
     lines.push(PANEL+WHITE+paint('  '+label+'     Ctrl+P Commands  Ctrl+B Sidebar  Ctrl+Tab Tabs',w)+RESTORE);
     const tabs=this.workspace.documents.map((doc,index)=>
       (doc===opened?'▰ ':'▱ ')+(doc.buffer.dirty?'● ':'')+doc.name.split('/').at(-1)+' ×').join('  ');
@@ -367,7 +403,7 @@ export class TerminalWorkbench {
       const item=entries[n]??'';
       const rail=this.kittyGraphics ? '' : activityArtAt(i+3,h);
       const left=this.showSidebar?paint((n===this.selected && (this.focus==='explorer'||this.focus==='results'||this.focus==='commands')?'› ':'  ')+safe(item),sidebar):'';
-      const source=opened?.buffer.line(i+this.scrollRow)??'';
+      const source=this.panel==='git-diff'?(this.diffLines?.[i+this.scrollRow]??''):(opened?.buffer.line(i+this.scrollRow)??'');
       const lineno=opened?String(i+1+this.scrollRow).padStart(4)+' │ ':'      ';
       const right=paint(lineno+safe(source),main);
       const view=activityViewAt(i+3,h);

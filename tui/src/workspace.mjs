@@ -110,16 +110,47 @@ export class LocalWorkspace {
     }
     return matches;
   }
-  async gitStatus() {
-    return new Promise(resolveStatus => {
-      const child = spawn('git', ['status','--short','--branch'], {
-        cwd: this.root, stdio: ['ignore','pipe','ignore'] });
-      const chunks = [];
-      child.stdout.on('data', data => chunks.push(data));
-      child.once('error', () => resolveStatus('Git is not available'));
-      child.once('close', code => resolveStatus(code === 0
-        ? (Buffer.concat(chunks).toString('utf8') || 'Clean working tree')
-        : 'Source Control unavailable: this workspace is not a Git repository or Git failed'));
+  async gitCommand(args) {
+    return new Promise((resolveCommand, rejectCommand) => {
+      const child=spawn('git',args,{cwd:this.root,stdio:['ignore','pipe','pipe']});
+      const out=[],errs=[];
+      let size=0,settled=false;
+      const fail=error=>{if(settled)return;settled=true;rejectCommand(error);};
+      const consume=target=>chunk=>{
+        size+=chunk.length;
+        if(size>1024*1024){child.kill();fail(new Error('Git output exceeds 1 MiB'));return;}
+        target.push(chunk);
+      };
+      child.stdout.on('data',consume(out));child.stderr.on('data',consume(errs));
+      child.once('error',fail);
+      child.once('close',code=>{
+        if(settled)return;
+        settled=true;
+        const err=Buffer.concat(errs).toString('utf8').trim();
+        if(code!==0)rejectCommand(new Error(err||'Git operation failed'));
+        else resolveCommand(Buffer.concat(out).toString('utf8'));
+      });
     });
+  }
+  gitFile(file) {
+    if(typeof file!=='string'||!file.trim()||file.includes(String.fromCharCode(0)))throw new Error('Invalid Git file');
+    const full=this.resolveWithin(file);
+    const rel=relative(this.root,full);
+    if(!rel||rel.startsWith('..'))throw new Error('Git file must be inside workspace');
+    return rel;
+  }
+  async gitStatus() {
+    try{return (await this.gitCommand(['status','--short','--branch']))||'Clean working tree';}
+    catch{return 'Source Control unavailable: this workspace is not a Git repository or Git failed';}
+  }
+  async gitStage(file) {return this.gitCommand(['add','--',this.gitFile(file)]);}
+  async gitUnstage(file) {return this.gitCommand(['reset','-q','--',this.gitFile(file)]);}
+  async gitDiff(file) {
+    const path=this.gitFile(file);
+    const [unstaged,staged]=await Promise.all([
+      this.gitCommand(['diff','--',path]),this.gitCommand(['diff','--cached','--',path])
+    ]);
+    return [unstaged,staged].filter(Boolean).join('\n')||
+      'No diff available for '+path+' (untracked files must be staged first)';
   }
 }

@@ -175,3 +175,12 @@ icons. Other terminals continue to use simple one-line Unicode symbols.
 
 This is icon rendering only; unavailable VS Code services remain unavailable.
 The runtime protocol and TUI Platform compatibility contract remain version 1.
+
+## Native Git source control actions
+
+Source Control supports local Git operations with no shell or server: select a
+changed file using Up/Down or mouse, A to stage, U to unstage, Enter to view
+its diff and R to refresh. Esc returns from diff. Git paths are validated
+against the workspace and command output is bounded. GitHub authentication,
+push/pull, merge conflict management and the original VS Code SCM provider are
+not implemented.
