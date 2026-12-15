@@ -361,6 +361,7 @@ impl App {
                 groups.push((hit.path.clone(),vec![i]));
             }
         }
+        groups.sort_by(|(a,_),(b,_)|a.cmp(b));
         for (path, matches) in groups {
             let collapsed=self.search_collapsed.contains(&path);
             rows.push(SearchRow::File {

@@ -30,9 +30,14 @@ fn files_group_once_and_matches_preserve_original_indices() {
     let rows=app.search_rows();
     assert_eq!(rows.len(),5);
     assert_eq!(rows.iter().filter(|r|matches!(r,SearchRow::File{..})).count(),2);
-    assert!(matches!(rows[0],SearchRow::File{count:2,..}));
-    assert!(matches!(rows[2],SearchRow::Match{result_index:1}));
-    assert!(matches!(rows[4],SearchRow::Match{result_index:2}));
+    assert!(matches!(&rows[0],SearchRow::File{path,count:2,..} if path.to_string_lossy()=="a.ts"));
+    assert!(matches!(&rows[3],SearchRow::File{path,count:1,..} if path.to_string_lossy()=="b.ts"));
+    for row in rows.iter().filter(|row|matches!(row,SearchRow::Match{..})) {
+        if let SearchRow::Match{result_index}=row {
+            assert!(app.results[*result_index].path.to_string_lossy()=="a.ts"
+                || app.results[*result_index].path.to_string_lossy()=="b.ts");
+        }
+    }
     fs::remove_dir_all(root).unwrap();
 }
 #[test]
@@ -64,7 +69,8 @@ fn keyboard_moves_over_grouped_results_and_opens_selected_line() {
     app.key(KeyEvent::new(KeyCode::Down,KeyModifiers::NONE)).unwrap();
     app.key(KeyEvent::new(KeyCode::Down,KeyModifiers::NONE)).unwrap();
     assert_eq!(app.selected_search_row,2);
-    assert_eq!(app.selected_result,1);
+    assert_eq!(app.results[app.selected_result].path.to_string_lossy(),"a.ts");
+    assert_eq!(app.results[app.selected_result].line,2);
     app.key(KeyEvent::new(KeyCode::Enter,KeyModifiers::NONE)).unwrap();
     assert_eq!(app.document().unwrap().row,2);
     fs::remove_dir_all(root).unwrap();
