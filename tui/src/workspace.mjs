@@ -10,7 +10,7 @@ const MAX_SEARCH_BYTES = 1024 * 1024;
 const MAX_EDIT_BYTES = 4 * 1024 * 1024;
 
 export class LocalWorkspace {
-  constructor(root) { this.root = resolve(root); this.opened = null; }
+  constructor(root) { this.root = resolve(root); this.opened = null; this.documents = []; }
   resolveWithin(path) {
     const full = resolve(this.root, path);
     if (full !== this.root && !full.startsWith(this.root + sep)) {
@@ -38,13 +38,42 @@ export class LocalWorkspace {
     if (!info.isFile() || info.size > MAX_EDIT_BYTES) throw new Error('File unavailable or too large');
     const data = await readFile(physical);
     if (data.includes(0)) throw new Error('Binary files cannot be edited');
-    // Preserve the existing buffer when selecting the same open document.
-    if (this.opened?.path !== physical) {
-      this.opened?.buffer.dispose();
-      this.opened = { path: physical, name: relative(this.root, physical), buffer: new DocumentBuffer(data.toString('utf8')) };
+    let document = this.documents.find(doc => doc.path === physical);
+    if (!document) {
+      document = { path: physical, name: relative(this.root, physical),
+        buffer: new DocumentBuffer(data.toString('utf8')) };
+      this.documents.push(document);
     }
-    this.opened.buffer.setCursor(Math.max(0, line-1), 0);
+    this.opened = document;
+    this.opened.buffer.setCursor(Math.max(0, line-1), this.opened.buffer.column);
     return this.opened;
+  }
+  activate(index) {
+    if (!Number.isInteger(index) || index < 0 || index >= this.documents.length) return false;
+    this.opened = this.documents[index];
+    return true;
+  }
+  cycleTab(delta = 1) {
+    if (!this.documents.length) return false;
+    const index = this.documents.indexOf(this.opened);
+    return this.activate((index + delta + this.documents.length) % this.documents.length);
+  }
+  closeTab(index = this.documents.indexOf(this.opened)) {
+    if (index < 0 || index >= this.documents.length) return false;
+    const [closed] = this.documents.splice(index, 1);
+    // Do not silently discard unsaved modifications.
+    if (closed.buffer.dirty) {
+      this.documents.splice(index, 0, closed);
+      throw new Error('Save changes before closing this tab');
+    }
+    closed.buffer.dispose();
+    this.opened = this.documents[Math.min(index, this.documents.length - 1)] || null;
+    return true;
+  }
+  dispose() {
+    for (const doc of this.documents) doc.buffer.dispose();
+    this.documents = [];
+    this.opened = null;
   }
   async save() {
     if (!this.opened) return false;
