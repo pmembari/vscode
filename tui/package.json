@@ -1,0 +1,16 @@
+{
+  "name": "@pmembari/vscode-tui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "vscode-tui": "./bin/vscode-tui.mjs"
+  },
+  "scripts": {
+    "start": "node bin/vscode-tui.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
