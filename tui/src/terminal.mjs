@@ -10,6 +10,7 @@ import { ACTIVITY_VIEWS, activityViewAt, activityArtAt, unavailableViewMessage }
 import { isKittyGraphics, activityImages } from './kitty-graphics.mjs';
 import { TerminalDocument, VirtualDomHost, createTuiBridge } from '../adapters/virtual-dom.mjs';
 import { createSearchControls } from '../generated/search-view.mjs';
+import { COLORS, rgb, style, reset, line, clipCell, searchGroups, formatSearchSidebar, fileIcon, fileColor, paintCodeLine } from './workbench-theme.mjs';
 
 const CLEAR = '\x1b[2J\x1b[H', HIDE = '\x1b[?25l', SHOW = '\x1b[?25h';
 const RESTORE = '\x1b[0m', BG = '\x1b[48;2;16;21;28m', PANEL = '\x1b[48;2;23;29;37m';
@@ -34,6 +35,8 @@ export class TerminalWorkbench {
     this.searchField = 'query';
     this.searchReplaceOpen = false;
     this.searchBusy = false;
+    this.collapsedSearchFiles=new Set();
+    this.searchRows=[];
     // These controls originate in browser-style TypeScript, translated by the AST build step.
     this.compatSearchDocument = new TerminalDocument();
     this.compatSearchHost = new VirtualDomHost(this.compatSearchDocument);
@@ -202,6 +205,7 @@ export class TerminalWorkbench {
   }
   async runSearch() {
     this.results = await this.workspace.search(this.searchQuery);
+    this.collapsedSearchFiles.clear();
     this.panel = 'search-results';
     this.focus = 'results';
     this.selected = 0;
@@ -340,6 +344,12 @@ export class TerminalWorkbench {
         if(key.name==='down')this.scrollRow=Math.min(Math.max(0,(this.diffLines?.length||1)-1),this.scrollRow+1);
         return this.repaint();
       }
+      if (this.focus === 'results' && (key.name === 'left' || key.name === 'right')) {
+        const row=this.searchRows.find(r=>r.kind==='match'&&r.resultIndex===this.selected);
+        if(row){if(key.name==='left')this.collapsedSearchFiles.add(row.path);
+          else this.collapsedSearchFiles.delete(row.path);}
+        return this.repaint();
+      }
       if (this.focus === 'explorer' || this.focus === 'results') {
         const entries = this.focus === 'explorer' ? this.files : this.results;
         if (key.name === 'up') this.selected = Math.max(0,this.selected-1);
@@ -466,8 +476,14 @@ export class TerminalWorkbench {
             return this.repaint();
           }
           if(index>=6){
-            const match=this.results[index-6];
-            if(match){this.selected=index-6;await this.workspace.open(match.path,match.line);this.focus='editor';this.status='Opened '+match.path+':'+match.line;}
+            const row=this.searchRows[index-6];
+            if(row?.kind==='file'){
+              if(this.collapsedSearchFiles.has(row.path))this.collapsedSearchFiles.delete(row.path);
+              else this.collapsedSearchFiles.add(row.path);
+            } else if(row?.kind==='match'){
+              const match=this.results[row.resultIndex];
+              if(match){this.selected=row.resultIndex;await this.workspace.open(match.path,match.line);this.focus='editor';this.status='Opened '+match.path+':'+match.line;}
+            }
           }
           return this.repaint();
         }
@@ -494,111 +510,146 @@ export class TerminalWorkbench {
     } catch(error){this.status='Error: '+safe(error.message);this.repaint();}
   }
   sidebarEntries() {
-    if(this.panel==='commands') return this.commands.search(this.commandQuery).map(e=>e.label);
-    if(this.panel==='search-results'||this.panel==='search-input') {
+    if(this.panel==='commands')return this.commands.search(this.commandQuery).map(e=>e.label);
+    if(this.panel==='search-results'||this.panel==='search-input'){
+      // Keep the compiled DOM input in charge of the actual editable value.
       this.compatSearchInput.value=this.searchQuery;
       const g=geometry(process.stdout.columns,process.stdout.rows,this.showSidebar,this.sidebarWidth);
-      const searchControls=this.compatSearchHost.render(Math.max(8,g.sidebar-4),2);
-      const prefix=[
+      this.compatSearchHost.render(Math.max(8,g.sidebar-4),2);
+      this.searchRows=formatSearchSidebar({
+        query:this.searchQuery,replacement:this.replaceQuery,
+        replaceOpen:this.searchReplaceOpen,results:this.results,
+        collapsed:this.collapsedSearchFiles,focus:this.focus,field:this.searchField
+      }).slice(6);
+      return [
         'SEARCH',
-        '⌕ '+searchControls[0].trimEnd()+(this.focus==='search'&&this.searchField==='query'?'█':''),
-        this.searchReplaceOpen?'⇄ '+this.replaceQuery+(this.focus==='search'&&this.searchField==='replacement'?'█':''):'Ctrl+H  Show replace',
-        searchControls[1].trimEnd()+'  ·  Tab Field',
-        this.searchReplaceOpen?'Ctrl+Enter Replace all':'Ctrl+F Focus search',
-        '──────── Results ('+this.results.length+') ────────'
+        '⌕ '+this.searchQuery+(this.focus==='search'&&this.searchField==='query'?'█':''),
+        this.searchReplaceOpen?'⇄ '+this.replaceQuery+(this.focus==='search'&&this.searchField==='replacement'?'█':''):'▸ Replace',
+        '[ Find in Files ]',
+        this.searchReplaceOpen?'Ctrl+Enter  Replace All':'Ctrl+H  Show Replace',
+        '▾ SEARCH RESULTS     '+this.results.length+' matches',
+        ...this.searchRows.map(r=>r.text)
       ];
-      return prefix.concat(this.results.map(m=>m.path+':'+m.line+' '+m.preview));
     }
-    if(this.panel==='git' || this.panel==='git-diff') return this.gitLines || ['Loading git status'];
-    if(this.panel==='terminal')return ['INTEGRATED TERMINAL',this.terminalSession?.shell || '',
+    if(this.panel==='git'||this.panel==='git-diff')return this.gitLines||['Loading git status'];
+    if(this.panel==='terminal')return ['INTEGRATED TERMINAL',this.terminalSession?.shell||'',
       '', 'Interactive shell in workspace', 'Mouse: switch VS Code views',
-      'Ctrl+Q: Close VS Code TUI', '',
-      this.terminalSession?.alive?'● Running':'○ Stopped'];
+      'Ctrl+Q: Close VS Code TUI','',this.terminalSession?.alive?'● Running':'○ Stopped'];
     return this.files.map(e=>(e.isDirectory()?'▸ ':'  ')+e.name);
   }
   repaint() {
-    if (this.closed) return;
+    if(this.closed)return;
     const w=Math.max(40,process.stdout.columns||100);
     const h=Math.max(14,process.stdout.rows||28);
     const {activity,sidebar}=geometry(w,h,this.showSidebar,this.sidebarWidth);
     const main=Math.max(1,w-activity-sidebar-2);
     const opened=this.workspace.opened;
     const lines=[];
-    if(opened && this.panel!=='git-diff' && this.panel!=='terminal') {
+    if(opened&&this.panel!=='git-diff'&&this.panel!=='terminal'){
       const visible=Math.max(1,h-5);
-      if(opened.buffer.row<this.scrollRow) this.scrollRow=opened.buffer.row;
-      if(opened.buffer.row>=this.scrollRow+visible) this.scrollRow=opened.buffer.row-visible+1;
-    } else this.scrollRow=0;
-    lines.push(PANEL+TEAL+paint('  VS CODE  |  File  Edit  Selection  View  Go  Run  Terminal  Help',w)+RESTORE);
-    const label=this.panel==='commands'?'COMMAND PALETTE · '+this.commandQuery+'█':this.panel==='explorer'?'EXPLORER · '+this.folder:
+      if(opened.buffer.row<this.scrollRow)this.scrollRow=opened.buffer.row;
+      if(opened.buffer.row>=this.scrollRow+visible)this.scrollRow=opened.buffer.row-visible+1;
+    }else this.scrollRow=0;
+    // The title and menu coordinates remain stable for mouse hit testing.
+    lines.push(style(COLORS.text,COLORS.title)+line('  VS CODE  |  File  Edit  Selection  View  Go  Run  Terminal  Help',w)+reset);
+    const section=this.panel==='commands'?'COMMAND PALETTE · '+this.commandQuery+'█':
+      this.panel==='explorer'?'EXPLORER · '+this.folder:
       this.panel==='git'?'SOURCE CONTROL':this.panel==='git-diff'?'DIFF · '+this.diffPath:
       this.panel==='terminal'?'TERMINAL':this.panel==='search-input'?'SEARCH':'SEARCH RESULTS';
-    lines.push(PANEL+WHITE+paint('  '+label+'     Ctrl+P Commands  Ctrl+B Sidebar  Ctrl+Tab Tabs',w)+RESTORE);
-    const tabs=this.workspace.documents.map((doc,index)=>
-      (doc===opened?'▰ ':'▱ ')+(doc.buffer.dirty?'● ':'')+doc.name.split('/').at(-1)+' ×').join('  ');
-    lines.push(ACTIVE+WHITE+paint('  '+(tabs || 'Get Started  ·  Open a file from Explorer'),w)+RESTORE);
+    lines.push(style(COLORS.bright,COLORS.panelHeader)+line('  '+section+'     Ctrl+P Commands  Ctrl+B Sidebar  Ctrl+Tab Tabs',w)+reset);
+    const tabs=this.workspace.documents.map(doc=>(doc===opened?'▰ ':'▱ ')+(doc.buffer.dirty?'● ':'')+doc.name.split('/').at(-1)+' ×').join('  ');
+    lines.push(style(COLORS.text,COLORS.tabInactive)+line('  '+(tabs||'Get Started  ·  Open a file from Explorer'),w)+reset);
     const entries=this.panel==='commands'?this.files.map(e=>(e.isDirectory()?'▸ ':'  ')+e.name):this.sidebarEntries();
-    if(this.panel==='terminal'&&this.terminalSession &&
-      (this.terminalSession.screen.columns!==main||this.terminalSession.screen.rows!==h-5))
+    if(this.panel==='terminal'&&this.terminalSession&&
+       (this.terminalSession.screen.columns!==main||this.terminalSession.screen.rows!==h-5))
       this.terminalSession.resize(Math.max(8,main),Math.max(2,h-5));
     const terminalLines=this.panel==='terminal'?this.terminalSession?.screen.render()||[]:null;
     const available=Math.max(1,h-5);
-    const selectedRow=(this.panel==='search-results'&&this.focus==='results')?this.selected+6:this.selected;
-    if(selectedRow<this.sidebarOffset)this.sidebarOffset=selectedRow;
+    const searchPanel=this.panel==='search-input'||this.panel==='search-results';
+    const resultRow=this.searchRows.findIndex(r=>r.kind==='match'&&r.resultIndex===this.selected);
+    const selectedRow=(this.panel==='search-results'&&this.focus==='results'&&resultRow>=0)
+      ?resultRow+6:this.selected;
+    if(selectedRow>=0&&selectedRow<this.sidebarOffset)this.sidebarOffset=selectedRow;
     if(selectedRow>=this.sidebarOffset+available)this.sidebarOffset=selectedRow-available+1;
+    const language=opened?(opened.name.split('.').at(-1)||'txt'):'txt';
     for(let i=0;i<h-5;i++){
       const n=i+this.sidebarOffset;
       const item=entries[n]??'';
-      const searchSelection=(this.panel==='search-input'||this.panel==='search-results')?n===this.selected+6:n===this.selected;
-      const rail=this.kittyGraphics ? '' : activityArtAt(i+3,h);
-      const left=this.showSidebar?paint((searchSelection && (this.focus==='explorer'||this.focus==='results'||this.focus==='commands')?'› ':'  ')+safe(item),sidebar):'';
+      const row=searchPanel&&n>=6?this.searchRows[n-6]:null;
+      const selected=searchPanel?row?.kind==='match'&&row.resultIndex===this.selected:
+        this.focus==='explorer'&&n===this.selected;
+      const rail=this.kittyGraphics?'':activityArtAt(i+3,h);
+      const view=activityViewAt(i+3,h);
+      const active=view&&this.activeView===view.id;
+      const railText=line(view?(active?'▌':' ')+'  '+rail:'',activity);
+      const railStyled=style(active?COLORS.bright:COLORS.muted,COLORS.activity)+railText+reset;
+      let left='';
+      if(this.showSidebar){
+        const header=searchPanel&&(n===0||n===5);
+        const focused=searchPanel&&((n===1&&this.focus==='search'&&this.searchField==='query')||
+          (n===2&&this.focus==='search'&&this.searchField==='replacement'));
+        const bg=selected?COLORS.selection:focused?COLORS.input:header?COLORS.panelHeader:COLORS.sidebar;
+        const foreground=selected?COLORS.bright:row?.kind==='file'?COLORS.accent:
+          header?COLORS.bright:focused?COLORS.bright:COLORS.muted;
+        let label='  '+item;
+        if(!searchPanel&&this.panel==='explorer'){
+          const entry=this.files[n];
+          if(entry){
+            const icon=fileIcon(entry.name,entry.isDirectory());
+            label='  '+icon+' '+entry.name;
+          }
+        }
+        const shown=line(label,sidebar);
+        left=style(foreground,bg,header)+shown+reset;
+        if(row?.kind==='match'&&this.searchQuery){
+          // A matching result remains a normal hit-target, with contrast for its filename group.
+          left=style(selected?COLORS.bright:COLORS.text,bg)+shown+reset;
+        }
+      }
       const source=this.panel==='terminal'?(terminalLines?.[i]??''):
         this.panel==='git-diff'?(this.diffLines?.[i+this.scrollRow]??''):(opened?.buffer.line(i+this.scrollRow)??'');
-      const lineno=opened?String(i+1+this.scrollRow).padStart(4)+' │ ':'      ';
-      const right=paint(this.panel==='terminal'?safe(source):lineno+safe(source),main);
-      const view=activityViewAt(i+3,h);
-      const railCell=paint(view ? (this.activeView===view.id ? '▌' : ' ') + '  ' + rail : '',activity);
-      lines.push(PANEL+TEAL+railCell+RESTORE+
-        (this.showSidebar?PANEL+(searchSelection?TEAL:DIM)+left+RESTORE:'')+
-        BG+WHITE+'│ '+right+RESTORE);
+      const code= this.panel==='terminal'?line(source,main):
+        this.panel==='git-diff'?line(source,main):
+        opened?(line(String(i+1+this.scrollRow).padStart(4)+' │ ',6)+
+          line(source,Math.max(0,main-6))):line('',main);
+      const editorRight=opened&&this.panel!=='terminal'&&this.panel!=='git-diff'?
+        style(COLORS.gutter,COLORS.editor)+line(String(i+1+this.scrollRow).padStart(4)+' │ ',6)+
+        rgb(COLORS.editor,true)+paintCodeLine(source,Math.max(0,main-6),language)+reset:
+        style(COLORS.text,COLORS.editor)+code+reset;
+      lines.push(railStyled+left+
+        style(COLORS.muted,COLORS.editor)+'│ '+reset+editorRight);
     }
-    if (this.panel==='commands') {
-      // Draw a bounded VS Code-style command palette over the workbench, not
-      // in place of its Explorer. It never needs a browser or separate process.
-      const width=Math.max(16,Math.min(w-8,72));
-      const start=Math.max(0,Math.floor((w-width)/2));
+    if(this.panel==='commands'){
+      const width=Math.max(16,Math.min(w-8,72)),start=Math.max(0,Math.floor((w-width)/2));
       const matches=this.commands.search(this.commandQuery).slice(0,7);
-      const overlay=(text,selected=false,underlying='')=> {
-        const prefix=' '.repeat(start);
-        const content=paint(text,width);
-        const right=' '.repeat(Math.max(0,w-start-width));
-        return PANEL+prefix+(selected?TEAL:WHITE)+ACTIVE+content+RESTORE+PANEL+right+RESTORE;
+      const overlay=(text,selected=false)=>{
+        const prefix=' '.repeat(start),content=line(text,width),right=' '.repeat(Math.max(0,w-start-width));
+        return style(COLORS.text,COLORS.sidebar)+prefix+
+          style(selected?COLORS.bright:COLORS.text,selected?COLORS.selection:COLORS.input)+content+
+          style(COLORS.text,COLORS.sidebar)+right+reset;
       };
-      const top=4;
       for(let j=0;j<Math.min(9,Math.max(0,h-8));j++){
-        const text=j===0?'> '+this.commandQuery+'█':
-          j===1?'  Command Palette':
+        const text=j===0?'> '+this.commandQuery+'█':j===1?'  Command Palette':
           matches[j-2]?'  '+(j-2===this.selected?'› ':'  ')+matches[j-2].label:'';
-        if(top+j<lines.length)lines[top+j]=overlay(text,j-2===this.selected);
+        if(4+j<lines.length)lines[4+j]=overlay(text,j-2===this.selected);
       }
     }
-    lines.push(PANEL+DIM+paint('  '+safe(this.status),w)+RESTORE);
-    const language=opened?(opened.name.split('.').at(-1) || 'Plain Text'):'Plain Text';
+    lines.push(style(COLORS.muted,COLORS.panelHeader)+line('  '+this.status,w)+reset);
     const position=opened?'Ln '+(opened.buffer.row+1)+', Col '+(opened.buffer.column+1):'';
-    lines.push(BLUE+WHITE+paint('  ◇ VS Code TUI    '+position+'     UTF-8     '+language+'    Ctrl+Q Back',w)+RESTORE);
+    lines.push(style(COLORS.bright,COLORS.status)+line('  ◇ VS Code TUI    '+position+'     UTF-8     '+(opened?language:'Plain Text')+'    Ctrl+Q Back',w)+reset);
     process.stdout.write(CLEAR+lines.join('\n'));
-    if(this.kittyGraphics) process.stdout.write(activityImages(h,this.activeView));
+    if(this.kittyGraphics)process.stdout.write(activityImages(h,this.activeView));
     if(opened&&this.focus==='editor'){
       const b=opened.buffer;
       const row=Math.min(h-6,Math.max(0,b.row-this.scrollRow));
       const col=Math.min(w,Math.max(1,activity+sidebar+2+6+b.column));
       process.stdout.write(`\x1b[${row+4};${col+1}H`+SHOW);
-    } else if(this.panel==='terminal'&&this.terminalSession?.alive){
+    }else if(this.panel==='terminal'&&this.terminalSession?.alive){
       const b=this.terminalSession.screen;
       const row=Math.min(h-6,Math.max(0,b.y));
       const col=Math.min(w,Math.max(1,activity+sidebar+2+b.x));
       process.stdout.write(`\x1b[${row+4};${col+1}H`+SHOW);
-    } else process.stdout.write(HIDE);
+    }else process.stdout.write(HIDE);
   }
   close() {
     if(this.closed)return;

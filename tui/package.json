@@ -12,7 +12,7 @@
     "package:release": "npm run build && node scripts/package-release.mjs",
     "start": "node dist/vscode-tui.mjs",
     "dev": "node bin/vscode-tui.mjs",
-    "test": "node --test test/buffer.test.mjs test/host-compatibility.test.mjs test/native-explorer-search.test.mjs test/runtime-contract.test.mjs test/services.test.mjs test/workspace.test.mjs test/workbench-layout.test.mjs test/mouse.test.mjs test/activity-views.test.mjs test/kitty-icons.test.mjs test/source-control.test.mjs test/search-interactions.test.mjs test/compatibility-engine.test.mjs test/translated-search-integration.test.mjs test/input-router.test.mjs test/terminal-session.test.mjs",
+    "test": "node --test test/buffer.test.mjs test/host-compatibility.test.mjs test/native-explorer-search.test.mjs test/runtime-contract.test.mjs test/services.test.mjs test/workspace.test.mjs test/workbench-layout.test.mjs test/mouse.test.mjs test/activity-views.test.mjs test/kitty-icons.test.mjs test/source-control.test.mjs test/search-interactions.test.mjs test/compatibility-engine.test.mjs test/translated-search-integration.test.mjs test/input-router.test.mjs test/terminal-session.test.mjs test/workbench-theme.test.mjs",
     "test:compat": "node --test test/host-compatibility.test.mjs",
     "test:release": "npm run package:release && node --test test/release-compatibility.test.mjs",
     "build:icons": "node scripts/build-kitty-icons.mjs",
