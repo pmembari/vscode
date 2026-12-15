@@ -4,6 +4,7 @@ import { LocalWorkspace } from './workspace.mjs';
 import { TerminalCommands, wordAtCursor } from './services.mjs';
 import { SgrMouseDecoder, geometry, tabHit } from './mouse.mjs';
 import { ACTIVITY_VIEWS, activityViewAt, activityArtAt, unavailableViewMessage } from './activity-views.mjs';
+import { isKittyGraphics, activityImages } from './kitty-graphics.mjs';
 
 const CLEAR = '\x1b[2J\x1b[H', HIDE = '\x1b[?25l', SHOW = '\x1b[?25h';
 const RESTORE = '\x1b[0m', BG = '\x1b[48;2;16;21;28m', PANEL = '\x1b[48;2;23;29;37m';
@@ -33,6 +34,7 @@ export class TerminalWorkbench {
     this.sidebarWidth = null;
     this.dragSidebar = false;
     this.mouseDecoder = new SgrMouseDecoder();
+    this.kittyGraphics = isKittyGraphics();
     this.activeView = 'explorer';
     this.lastUnavailable = null;
     this.viewAnnouncement = '';
@@ -363,7 +365,7 @@ export class TerminalWorkbench {
     for(let i=0;i<h-5;i++){
       const n=i+this.sidebarOffset;
       const item=entries[n]??'';
-      const rail=activityArtAt(i+3,h);
+      const rail=this.kittyGraphics ? '' : activityArtAt(i+3,h);
       const left=this.showSidebar?paint((n===this.selected && (this.focus==='explorer'||this.focus==='results'||this.focus==='commands')?'› ':'  ')+safe(item),sidebar):'';
       const source=opened?.buffer.line(i+this.scrollRow)??'';
       const lineno=opened?String(i+1+this.scrollRow).padStart(4)+' │ ':'      ';
@@ -399,6 +401,7 @@ export class TerminalWorkbench {
     const position=opened?'Ln '+(opened.buffer.row+1)+', Col '+(opened.buffer.column+1):'';
     lines.push(BLUE+WHITE+paint('  ◇ VS Code TUI    '+position+'     UTF-8     '+language+'    Ctrl+Q Back',w)+RESTORE);
     process.stdout.write(CLEAR+lines.join('\n'));
+    if(this.kittyGraphics) process.stdout.write(activityImages(h,this.activeView));
     if(opened&&this.focus==='editor'){
       const b=opened.buffer;
       const row=Math.min(h-6,Math.max(0,b.row-this.scrollRow));
@@ -416,6 +419,7 @@ export class TerminalWorkbench {
     if(this.resize)process.stdout.off('resize',this.resize);
     if(process.stdin.isTTY)process.stdin.setRawMode(false);
     process.stdin.pause();
+    if(this.kittyGraphics) process.stdout.write('\x1b_Ga=d,d=A,q=2;\x1b\\');
     process.stdout.write(RESTORE+SHOW+'\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?1049l');
   }
 }

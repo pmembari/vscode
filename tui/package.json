@@ -8,18 +8,21 @@
   },
   "scripts": {
     "build:core": "esbuild src/core.ts --bundle --platform=node --format=esm --target=node22 --outfile=generated/core.mjs --tsconfig=tsconfig.json",
-    "build": "npm run build:core && esbuild bin/vscode-tui.mjs --bundle --platform=node --format=esm --target=node22 --legal-comments=inline --outfile=dist/vscode-tui.mjs",
+    "build": "npm run build:core && npm run build:icons && esbuild bin/vscode-tui.mjs --bundle --platform=node --format=esm --target=node22 --legal-comments=inline --outfile=dist/vscode-tui.mjs",
     "package:release": "npm run build && node scripts/package-release.mjs",
     "start": "node dist/vscode-tui.mjs",
     "dev": "node bin/vscode-tui.mjs",
-    "test": "node --test test/buffer.test.mjs test/host-compatibility.test.mjs test/native-explorer-search.test.mjs test/runtime-contract.test.mjs test/services.test.mjs test/workspace.test.mjs test/workbench-layout.test.mjs test/mouse.test.mjs test/activity-views.test.mjs",
+    "test": "node --test test/buffer.test.mjs test/host-compatibility.test.mjs test/native-explorer-search.test.mjs test/runtime-contract.test.mjs test/services.test.mjs test/workspace.test.mjs test/workbench-layout.test.mjs test/mouse.test.mjs test/activity-views.test.mjs test/kitty-icons.test.mjs",
     "test:compat": "node --test test/host-compatibility.test.mjs",
-    "test:release": "npm run package:release && node --test test/release-compatibility.test.mjs"
+    "test:release": "npm run package:release && node --test test/release-compatibility.test.mjs",
+    "build:icons": "node scripts/build-kitty-icons.mjs"
   },
   "engines": {
     "node": ">=22"
   },
   "devDependencies": {
-    "esbuild": "^0.25.0"
+    "esbuild": "^0.25.0",
+    "@vscode/codicons": "^0.0.46-54",
+    "@napi-rs/canvas": "^0.1.80"
   }
 }

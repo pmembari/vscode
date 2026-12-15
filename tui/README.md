@@ -162,3 +162,16 @@ Native activity-bar fallback glyphs have no character-drawn borders. In a
 real Kitty session, the current renderer still uses Unicode symbols: Codicon
 asset IDs are defined for future image-based rendering but do not imply that
 a font or PNG has been loaded. The TUI compatibility contract remains v1.
+
+### Optional native Kitty Codicon images
+
+The build now rasterizes the original MIT-licensed VS Code Codicon font using
+`@vscode/codicons` and `@napi-rs/canvas` **at build time only**. All generated
+PNG data is embedded in the single Node.js runtime bundle, so users need no
+font installation, image library, Chromium, Electron, or code-server. When
+running in Kitty, 40×40 transparent Codicons replace text glyph fallbacks via
+the Kitty Graphics Protocol. Set `VSCODE_TUI_GRAPHICS=0` to disable graphical
+icons. Other terminals continue to use simple one-line Unicode symbols.
+
+This is icon rendering only; unavailable VS Code services remain unavailable.
+The runtime protocol and TUI Platform compatibility contract remain version 1.

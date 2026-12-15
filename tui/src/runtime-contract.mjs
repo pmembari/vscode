@@ -25,6 +25,7 @@ export function runtimeInfo() {
       activityBar: true,
       activityViewRouting: true,
       codiconIdentityMapping: true,
+      kittyCodiconGraphics: true,
       editorTabs: true,
       statusBar: true,
       mouseInput: true,
