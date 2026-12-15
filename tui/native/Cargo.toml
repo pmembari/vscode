@@ -1,0 +1,17 @@
+[package]
+name = "vscode-native-tui"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Native Rust terminal IDE foundation for the Code-OSS fork"
+
+[[bin]]
+name = "vscode-native-tui"
+path = "src/main.rs"
+
+[dependencies]
+ratatui = "0.29"
+crossterm = "0.28"
+ropey = "1.6"
+ignore = "0.4"
+unicode-width = "0.2"

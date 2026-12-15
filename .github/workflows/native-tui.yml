@@ -1,0 +1,34 @@
+name: Native Rust TUI
+
+on:
+  push:
+    branches: [main, develop]
+    paths:
+      - 'tui/native/**'
+      - '.github/workflows/native-tui.yml'
+  pull_request:
+    paths:
+      - 'tui/native/**'
+      - '.github/workflows/native-tui.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: Build and test native TUI
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+      - name: Check native code
+        run: cargo check --manifest-path tui/native/Cargo.toml --all-targets
+      - name: Test native operations
+        run: cargo test --manifest-path tui/native/Cargo.toml --all-targets
+      - name: Build native IDE
+        run: cargo build --manifest-path tui/native/Cargo.toml --release
+      - name: Verify native executable
+        run: ./tui/native/target/release/vscode-native-tui --version
