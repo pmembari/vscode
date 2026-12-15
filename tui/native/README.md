@@ -20,10 +20,13 @@ uses terminal cells, not an embedded browser, Electron or code-server.
 
 - Full-screen terminal workbench with VS Code-inspired panels, editor tabs,
   activity bar and command palette.
-- Workspace browsing with directory traversal and mouse selection.
+- Expandable workspace tree with click-to-toggle folders, keyboard selection and mouse navigation.
 - Rope-backed file editing (Unicode, cursor movement, insert/delete/backspace),
   saving, dirty indicators and tab switching.
 - Recursive bounded text search; open a result at its source line.
+- Git status, diff, stage, unstage, commit, push and fast-forward-only pull using local Git CLI (user-triggered operations).
+- Interactive native PTY bottom panel backed by portable-pty and VT100 parsing. Shell output, text input and terminal resizing work without a browser.
+- Clickable top navigation for Explorer, Search, Git, Terminal and Commands.
 - Keyboard and mouse handling, resize and terminal cleanup.
 - Explicit workspace-boundary and symlink protection; binary and oversized
   files are rejected.
@@ -39,17 +42,27 @@ uses terminal cells, not an embedded browser, Electron or code-server.
 | Ctrl+S | Save |
 | Ctrl+B | Toggle sidebar |
 | Ctrl+Tab | Next tab |
+| Ctrl+G | Source Control / Git status |
+| Ctrl+T | Open / focus integrated PTY (Ctrl+J alias) |
 | Ctrl+Q | Exit |
 | Enter (Explorer) | Open folder/file |
 | Backspace (Explorer) | Parent folder |
 | Enter (Search results) | Open match |
 | i (normal mode) | Enter editor typing mode |
+| s / u (Source Control) | Stage / unstage selected file |
+| d / Enter (Source Control) | Show selected Git diff |
+| c (Source Control) | Write and commit staged changes |
+| p / l (Source Control) | Explicit Git push / fast-forward pull |
+| r (Source Control) | Refresh Git status |
 | Esc | Leave current input mode |
 
 This is a native **development foundation**, not yet a VS Code-compatible
-extension host. Git, Debug Adapter Protocol, Language Server Protocol,
-Testing, Remote Explorer, integrated PTY and VSIX activation require
-independent backend integrations. The source and terminal UI do not contain
+extension host. Debug Adapter Protocol, Language Server Protocol,
+Testing, Remote Explorer, VS Code extension-host compatibility and VSIX activation
+require independent backend integrations. Native Git and integrated PTY are now
+implemented but they are not the original VS Code backend services. Full-screen
+terminal app compatibility, terminal mouse forwarding and 1:1 VS Code Codicon
+rendering remain separate future milestones. The source and terminal UI do not contain
 browser runtimes or VS Code's original Electron workbench.
 
 The existing `tui/dist/vscode-tui.mjs` artifact and TUI Platform release
@@ -63,3 +76,11 @@ executable requires separate packaging and TUI Platform compatibility tests.
 - Test actual file operations and real protocol integrations.
 - Prefer terminal-native widgets and accessible keyboard controls.
 - Avoid claiming full VS Code parity until the end-to-end workflows work.
+
+## Verification scope
+
+Run `cargo test --manifest-path tui/native/Cargo.toml` for real workspace editing,
+Git staging/commits, PTY command execution, and UI rendering. The `Native Rust TUI`
+GitHub workflow also runs `cargo check` and an optimized release build.
+These tests do not establish feature parity with the original VS Code application,
+or pixel-exact Kitty graphical Codicon rendering.

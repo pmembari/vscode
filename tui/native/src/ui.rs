@@ -20,7 +20,7 @@ pub fn render(frame: &mut Frame<'_>, app: &App) {
         .constraints([Constraint::Length(1), Constraint::Length(2), Constraint::Min(2), Constraint::Length(1)])
         .split(area);
 
-    frame.render_widget(Paragraph::new("  File   Edit   Selection   View   Go   Run   Terminal   Help")
+    frame.render_widget(Paragraph::new("  Explorer    Search    Git    Terminal    Commands")
         .style(Style::default().fg(FG).bg(RAIL)), outer[0]);
 
     let title = format!("  VS CODE NATIVE  ·  {}", app.workspace.root().display());
@@ -46,6 +46,14 @@ pub fn render(frame: &mut Frame<'_>, app: &App) {
     };
     frame.render_widget(Paragraph::new(details).style(Style::default().fg(Color::White).bg(BLUE)), outer[3]);
 
+    if app.mode == Mode::CommitInput {
+        let popup = Rect::new(area.x+area.width.saturating_sub(65)/2,area.y+4,
+            area.width.saturating_sub(12).min(65),3);
+        frame.render_widget(ratatui::widgets::Clear,popup);
+        frame.render_widget(Paragraph::new(format!("{}█",app.commit_message))
+            .block(Block::default().title(" Commit staged changes · Enter to commit · Esc cancel ")
+                .borders(Borders::ALL).style(Style::default().bg(PANEL).fg(FG))),popup);
+    }
     if app.mode == Mode::Commands {
         let width = area.width.saturating_sub(12).min(70);
         let popup = Rect::new(area.x + (area.width.saturating_sub(width))/2, area.y+3,
@@ -68,9 +76,10 @@ fn draw_sidebar(frame: &mut Frame<'_>, app: &App, area: Rect) {
     frame.render_widget(Block::default().title(heading).style(Style::default().bg(PANEL).fg(FG)), area);
     let interior = Rect::new(area.x, area.y+1, area.width, area.height.saturating_sub(1));
     let items = match app.panel {
-        Panel::Explorer => app.entries.iter().enumerate().map(|(i, entry)| {
-            let icon = if entry.directory { "▸" } else { "·" };
-            let name = format!("  {icon} {}", entry.name);
+        Panel::Explorer => app.tree.iter().enumerate().map(|(i, row)| {
+            let entry=&row.entry;
+            let icon = if row.expanded { "▾" } else if entry.directory { "▸" } else { "·" };
+            let name = format!("  {}{icon} {}", "  ".repeat(row.depth),entry.name);
             let fg = if entry.directory { Color::Rgb(221, 221, 221) } else { FG };
             ListItem::new(name).style(Style::default().fg(fg).bg(if i==app.selected {SELECTED} else {PANEL}))
         }).collect(),
@@ -86,17 +95,50 @@ fn draw_sidebar(frame: &mut Frame<'_>, app: &App, area: Rect) {
             }
             list
         }
-        Panel::Source => vec![ListItem::new("  Native Git integration: next milestone")],
-        Panel::Terminal => vec![ListItem::new("  PTY terminal: next milestone")],
+        Panel::Source => {
+            let mut rows=vec![
+                ListItem::new(format!("  Branch: {}",app.git_status.branch))
+                    .style(Style::default().fg(Color::Rgb(79,193,255)).bg(PANEL)),
+                ListItem::new("  s Stage  u Unstage  d Diff")
+                    .style(Style::default().fg(MUTED).bg(PANEL))
+            ];
+            if app.git.is_some(){
+                for (i,file) in app.git_status.files.iter().enumerate(){
+                    rows.push(ListItem::new(format!("  {}{} {}",file.index,file.worktree,file.path.display()))
+                        .style(Style::default().fg(FG).bg(if i==app.selected_git {SELECTED} else {PANEL})));
+                }
+                if app.git_status.files.is_empty() {rows.push(ListItem::new("  Working tree clean"));}
+                rows.push(ListItem::new("  c Commit  p Push  l Pull  r Refresh")
+                    .style(Style::default().fg(MUTED).bg(PANEL)));
+            } else {
+                rows.push(ListItem::new("  Not a Git repository"));
+            }
+            rows
+        }
+        Panel::Terminal => vec![
+            ListItem::new("  Interactive PTY running in editor panel"),
+            ListItem::new("  Ctrl+J focus/unfocus terminal"),
+            ListItem::new("  Ctrl+Q close IDE"),
+        ],
     };
-    frame.render_widget(List::new(items).style(Style::default().bg(PANEL)), interior);
+    let visible=items.into_iter().skip(app.sidebar_scroll).collect::<Vec<_>>();
+    frame.render_widget(List::new(visible).style(Style::default().bg(PANEL)), interior);
 }
 
 fn draw_editor(frame: &mut Frame<'_>, app: &App, area: Rect) {
+    // The integrated terminal is a bottom panel and never replaces open tabs.
+    let parts= if app.terminal_visible {
+        Layout::default().direction(Direction::Vertical).constraints(
+            [Constraint::Min(6),Constraint::Length(12)]).split(area)
+    } else {
+        Layout::default().direction(Direction::Vertical).constraints(
+            [Constraint::Min(1),Constraint::Length(0)]).split(area)
+    };
+    let editor_area=parts[0];
     let sections = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Length(1), Constraint::Min(1)])
-        .split(area);
+        .split(editor_area);
     let titles = if app.docs.is_empty() {
         vec!["Get Started".to_string()]
     } else {
@@ -108,7 +150,10 @@ fn draw_editor(frame: &mut Frame<'_>, app: &App, area: Rect) {
     frame.render_widget(Tabs::new(titles).select(selected).style(Style::default().bg(PANEL).fg(MUTED))
         .highlight_style(Style::default().bg(BG).fg(Color::White).add_modifier(Modifier::BOLD)),sections[0]);
 
-    if let Some(doc) = app.document() {
+    if app.panel==Panel::Source && !app.git_preview.is_empty() {
+        frame.render_widget(Paragraph::new(app.git_preview.as_str())
+            .style(Style::default().bg(BG).fg(FG)),sections[1]);
+    } else if let Some(doc) = app.document() {
         let mut lines = Vec::new();
         let visible = sections[1].height as usize;
         let scroll = doc.row.saturating_sub(visible.saturating_sub(1)).max(doc.scroll);
@@ -120,14 +165,26 @@ fn draw_editor(frame: &mut Frame<'_>, app: &App, area: Rect) {
             ]));
         }
         frame.render_widget(Paragraph::new(lines).style(Style::default().bg(BG)).wrap(Wrap{trim:false}),sections[1]);
-        if app.mode == Mode::Editor {
+        if app.mode == Mode::Editor && sections[1].width>7 && sections[1].height>0 {
             let row = doc.row.saturating_sub(scroll) as u16;
             let col = doc.column as u16;
             frame.set_cursor_position((sections[1].x.saturating_add(7).saturating_add(col).min(sections[1].right().saturating_sub(1)),
                 sections[1].y.saturating_add(row).min(sections[1].bottom().saturating_sub(1))));
         }
     } else {
-        frame.render_widget(Paragraph::new("  Native Rust workbench\n\n  Explorer: select a file and press Enter\n  Search: Ctrl+F\n  Commands: Ctrl+P")
+        frame.render_widget(Paragraph::new("  Native Rust IDE\n\n  Explorer: select a file and press Enter\n  Search: Ctrl+F\n  Git: Ctrl+G\n  Terminal: Ctrl+T\n  Commands: Ctrl+P")
             .style(Style::default().bg(BG).fg(MUTED)), sections[1]);
+    }
+
+    if app.terminal_visible && parts[1].height>1 {
+        let panel=parts[1];
+        let terminal_area=Rect::new(panel.x,panel.y+1,panel.width,panel.height.saturating_sub(1));
+        frame.render_widget(Paragraph::new("  TERMINAL   Ctrl+T focus / return to workbench")
+            .style(Style::default().bg(PANEL).fg(if app.mode==Mode::Terminal {Color::White} else {MUTED})),
+            Rect::new(panel.x,panel.y,panel.width,1));
+        if let Some(terminal)=&app.terminal {
+            let lines=terminal.rows().into_iter().map(Line::from).collect::<Vec<_>>();
+            frame.render_widget(Paragraph::new(lines).style(Style::default().bg(BG).fg(FG)),terminal_area);
+        }
     }
 }

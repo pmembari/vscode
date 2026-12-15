@@ -32,9 +32,12 @@ fn main() -> io::Result<()> {
     loop {
         let size = terminal.size()?;
         app.last_area = (size.width, size.height);
+        let width=size.width.saturating_sub(5+if app.show_sidebar {app.sidebar_width} else {0});
+        if app.terminal_visible {app.terminal_resize(11,width.max(10));}
+        app.poll_terminal();
         terminal.draw(|frame| vscode_native_tui::ui::render(frame, &app))?;
         if app.quit { break; }
-        if event::poll(Duration::from_millis(100))? {
+        if event::poll(Duration::from_millis(25))? {
             match event::read()? {
                 Event::Key(key) if key.kind == KeyEventKind::Press => {
                     if let Err(error) = app.key(key) { app.status = error.to_string(); }
@@ -43,9 +46,12 @@ fn main() -> io::Result<()> {
                     if let Err(error) = app.mouse(mouse) { app.status = error.to_string(); }
                 }
                 Event::Paste(text) => {
-                    if app.mode == vscode_native_tui::Mode::Editor {
+                    if app.mode == vscode_native_tui::Mode::Terminal {
+                        if let Some(pty)=app.terminal.as_mut(){if let Err(error)=pty.paste(&text){app.status=error.to_string();}}
+                    } else if app.mode == vscode_native_tui::Mode::Editor {
                         if let Some(doc) = app.document_mut() { doc.insert(&text); }
                     } else if app.mode == vscode_native_tui::Mode::SearchInput { app.search.push_str(&text); }
+                    else if app.mode==vscode_native_tui::Mode::CommitInput {app.commit_message.push_str(&text);}
                 }
                 Event::Resize(_, _) => {}
                 _ => {}
