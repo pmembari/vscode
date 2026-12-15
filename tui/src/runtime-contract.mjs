@@ -37,6 +37,8 @@ export function runtimeInfo() {
       wordInspection: true,
       sourceCompatibilityBuildTime: true,
       nativeDomSubset: true,
+      demultiplexedTerminalInput: true,
+      ptyShell: true,
       universalTranslation: false,
       extensionHost: false,
       codeServer: false,

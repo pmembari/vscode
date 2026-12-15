@@ -9,7 +9,7 @@ export const ACTIVITY_VIEWS = Object.freeze([
   { id: 'extensions', label: 'Extensions', codicon: 'extensions', fallback: '▦', available: false },
   { id: 'testing', label: 'Testing', codicon: 'beaker', fallback: '◈', available: false },
   { id: 'remote', label: 'Remote Explorer', codicon: 'remote', fallback: '◇', available: false },
-  { id: 'terminal', label: 'Terminal', codicon: 'terminal', fallback: '›_', available: false },
+  { id: 'terminal', label: 'Terminal', codicon: 'terminal', fallback: '›_', available: true },
   { id: 'settings', label: 'Settings', codicon: 'settings-gear', fallback: '⚙', available: false },
 ]);
 export const RAIL_WIDTH = 6;

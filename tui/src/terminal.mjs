@@ -1,5 +1,8 @@
 // Native terminal presentation. Reuses upstream VS Code's piece-tree document model.
 import { emitKeypressEvents } from 'node:readline';
+import { PassThrough } from 'node:stream';
+import { TerminalInputRouter } from './input-router.mjs';
+import { TerminalSession } from './terminal-session.mjs';
 import { LocalWorkspace } from './workspace.mjs';
 import { TerminalCommands, wordAtCursor } from './services.mjs';
 import { SgrMouseDecoder, geometry, tabHit } from './mouse.mjs';
@@ -50,6 +53,8 @@ export class TerminalWorkbench {
     this.sidebarWidth = null;
     this.dragSidebar = false;
     this.mouseDecoder = new SgrMouseDecoder();
+    this.terminalSession = null;
+    this.terminalPaintTimer = null;
     this.kittyGraphics = isKittyGraphics();
     this.activeView = 'explorer';
     this.lastUnavailable = null;
@@ -59,6 +64,7 @@ export class TerminalWorkbench {
       ['tui.search','Search: Find in Files',()=>this.keypress({ctrl:true,name:'f'})],
       ['tui.save','File: Save',()=>this.keypress({ctrl:true,name:'s'})],
       ['tui.git','View: Source Control',()=>this.keypress({ctrl:true,name:'g'})],
+      ['tui.terminal','Terminal: New Terminal',()=>this.activateView('terminal')],
       ['tui.refresh','Explorer: Refresh',()=>this.keypress({ctrl:true,name:'r'})],
       ['tui.word','Editor: Inspect Word',()=>{
         const b=this.workspace.opened?.buffer;
@@ -67,26 +73,76 @@ export class TerminalWorkbench {
       }],
     ]);
   }
+  // A single router owns stdin. readline only receives demultiplexed keyboard
+  // bytes, so mouse replies cannot be interpreted as editable text.
+  dispatchKeyboard(text) {
+    if(this.closed)return;
+    if(this.focus==='terminal'&&this.terminalSession?.alive) {
+      if(text.includes('\x11')){this.close();return;}
+      this.terminalSession.write(text);return;
+    }
+    this.keyboardInput?.write(text);
+  }
   async run() {
-    emitKeypressEvents(process.stdin);
+    this.keyboardInput=new PassThrough();
+    emitKeypressEvents(this.keyboardInput);
+    this.keyboardInput.resume();
+    this.handle=(_,key)=>{void this.keypress(key);};
+    this.keyboardInput.on('keypress',this.handle);
+    this.inputRouter=new TerminalInputRouter({
+      onKeyboard:text=>this.dispatchKeyboard(text),
+      onPaste:text=>this.dispatchKeyboard(text),
+      onMouse:event=>{void this.handleMouse(event);}
+    });
+    this.mouseInput=data=>this.inputRouter.feed(data);
     process.stdin.setRawMode(true);
     process.stdin.resume();
     process.stdout.write('\x1b[?1049h\x1b[?1000h\x1b[?1002h\x1b[?1006h' + HIDE);
     try {
       await this.refreshFiles();
       this.repaint();
-      this.handle = (_, key) => { void this.keypress(key); };
-      process.stdin.on('keypress', this.handle);
-      this.mouseInput = data => {
-        for(const event of this.mouseDecoder.feed(data)) void this.handleMouse(event);
-      };
       process.stdin.on('data',this.mouseInput);
-      this.resize = () => this.repaint();
-      process.stdout.on('resize', this.resize);
+      this.resize=()=>{
+        if(this.terminalSession) {
+          const g=geometry(process.stdout.columns,process.stdout.rows,this.showSidebar,this.sidebarWidth);
+          this.terminalSession.resize(Math.max(8,g.w-g.activity-g.sidebar-2),Math.max(2,g.h-5));
+        }
+        this.repaint();
+      };
+      process.stdout.on('resize',this.resize);
     } catch (error) {
       this.close();
       throw error;
     }
+  }
+  async openTerminal() {
+    if(!this.terminalSession || !this.terminalSession.alive) {
+      const g=geometry(process.stdout.columns,process.stdout.rows,this.showSidebar,this.sidebarWidth);
+      this.terminalSession=new TerminalSession({
+        root:this.workspace.root,
+        columns:Math.max(8,g.w-g.activity-g.sidebar-2),
+        rows:Math.max(2,g.h-5)
+      });
+      this.terminalSession.on('data',()=>{
+        if(this.closed||this.panel!=='terminal'||this.terminalPaintTimer)return;
+        this.terminalPaintTimer=setTimeout(()=>{
+          this.terminalPaintTimer=null;
+          if(!this.closed&&this.panel==='terminal')this.repaint();
+        },16);
+      });
+      this.terminalSession.on('failure',error=>{
+        this.status='Terminal unavailable: '+safe(error.message);this.repaint();
+      });
+      this.terminalSession.on('exit',(code,signal)=>{
+        this.status='Terminal exited ('+(signal||code)+') · click Terminal to restart';
+        this.repaint();
+      });
+      this.terminalSession.start();
+    }
+    this.activeView='terminal';this.panel='terminal';this.focus='terminal';
+    this.sidebarOffset=0;this.selected=0;
+    this.status='Interactive PTY shell · click another section to switch · Ctrl+Q Back';
+    this.repaint();
   }
   async refreshFiles() {
     this.files = await this.workspace.list(this.folder);
@@ -132,6 +188,7 @@ export class TerminalWorkbench {
     if(id==='explorer') await this.keypress({ctrl:true,name:'o'});
     if(id==='search') await this.keypress({ctrl:true,name:'f'});
     if(id==='source') await this.keypress({ctrl:true,name:'g'});
+    if(id==='terminal') await this.openTerminal();
     return true;
   }
   gitPathFromStatus(line) {
@@ -155,6 +212,7 @@ export class TerminalWorkbench {
     if (this.closed || !key) return;
     try {
       if (key.ctrl && key.name === 'q') return this.close();
+      if (key.ctrl && (key.name === '\x60' || key.name === 'grave')) return this.activateView('terminal');
       if (key.ctrl && key.name === 'tab') {
         this.workspace.cycleTab(key.shift ? -1 : 1);
         this.focus = this.workspace.opened ? 'editor' : 'explorer';
@@ -361,7 +419,8 @@ export class TerminalWorkbench {
               this.commandQuery=menuFilters[name];
               this.selected=0;
               this.status=name+' commands · Enter to run · Esc to close';
-            } else this.status=name+' menu has no native actions yet';
+            } else if(name==='Terminal')await this.activateView('terminal');
+            else this.status=name+' menu has no native actions yet';
             return this.repaint();
           }
         }
@@ -423,6 +482,9 @@ export class TerminalWorkbench {
         } else if(this.panel==='git') {this.focus='git';this.selected=Math.min(index,Math.max(0,(this.gitLines?.length||1)-1));}
         return this.repaint();
       }
+      if(y>=3&&y<g.h-2&&x>=g.editorStart&&this.panel==='terminal'){
+        this.focus='terminal';return this.repaint();
+      }
       if(y>=3&&y<g.h-2&&x>=g.editorStart&&this.workspace.opened){
         const b=this.workspace.opened.buffer;
         b.setCursor(this.scrollRow+y-3,Math.max(0,x-g.editorStart-6));
@@ -448,6 +510,10 @@ export class TerminalWorkbench {
       return prefix.concat(this.results.map(m=>m.path+':'+m.line+' '+m.preview));
     }
     if(this.panel==='git' || this.panel==='git-diff') return this.gitLines || ['Loading git status'];
+    if(this.panel==='terminal')return ['INTEGRATED TERMINAL',this.terminalSession?.shell || '',
+      '', 'Interactive shell in workspace', 'Mouse: switch VS Code views',
+      'Ctrl+Q: Close VS Code TUI', '',
+      this.terminalSession?.alive?'● Running':'○ Stopped'];
     return this.files.map(e=>(e.isDirectory()?'▸ ':'  ')+e.name);
   }
   repaint() {
@@ -458,19 +524,24 @@ export class TerminalWorkbench {
     const main=Math.max(1,w-activity-sidebar-2);
     const opened=this.workspace.opened;
     const lines=[];
-    if(opened && this.panel!=='git-diff') {
+    if(opened && this.panel!=='git-diff' && this.panel!=='terminal') {
       const visible=Math.max(1,h-5);
       if(opened.buffer.row<this.scrollRow) this.scrollRow=opened.buffer.row;
       if(opened.buffer.row>=this.scrollRow+visible) this.scrollRow=opened.buffer.row-visible+1;
     } else this.scrollRow=0;
     lines.push(PANEL+TEAL+paint('  VS CODE  |  File  Edit  Selection  View  Go  Run  Terminal  Help',w)+RESTORE);
     const label=this.panel==='commands'?'COMMAND PALETTE · '+this.commandQuery+'█':this.panel==='explorer'?'EXPLORER · '+this.folder:
-      this.panel==='git'?'SOURCE CONTROL':this.panel==='git-diff'?'DIFF · '+this.diffPath:this.panel==='search-input'?'SEARCH':'SEARCH RESULTS';
+      this.panel==='git'?'SOURCE CONTROL':this.panel==='git-diff'?'DIFF · '+this.diffPath:
+      this.panel==='terminal'?'TERMINAL':this.panel==='search-input'?'SEARCH':'SEARCH RESULTS';
     lines.push(PANEL+WHITE+paint('  '+label+'     Ctrl+P Commands  Ctrl+B Sidebar  Ctrl+Tab Tabs',w)+RESTORE);
     const tabs=this.workspace.documents.map((doc,index)=>
       (doc===opened?'▰ ':'▱ ')+(doc.buffer.dirty?'● ':'')+doc.name.split('/').at(-1)+' ×').join('  ');
     lines.push(ACTIVE+WHITE+paint('  '+(tabs || 'Get Started  ·  Open a file from Explorer'),w)+RESTORE);
     const entries=this.panel==='commands'?this.files.map(e=>(e.isDirectory()?'▸ ':'  ')+e.name):this.sidebarEntries();
+    if(this.panel==='terminal'&&this.terminalSession &&
+      (this.terminalSession.screen.columns!==main||this.terminalSession.screen.rows!==h-5))
+      this.terminalSession.resize(Math.max(8,main),Math.max(2,h-5));
+    const terminalLines=this.panel==='terminal'?this.terminalSession?.screen.render()||[]:null;
     const available=Math.max(1,h-5);
     const selectedRow=(this.panel==='search-results'&&this.focus==='results')?this.selected+6:this.selected;
     if(selectedRow<this.sidebarOffset)this.sidebarOffset=selectedRow;
@@ -481,9 +552,10 @@ export class TerminalWorkbench {
       const searchSelection=(this.panel==='search-input'||this.panel==='search-results')?n===this.selected+6:n===this.selected;
       const rail=this.kittyGraphics ? '' : activityArtAt(i+3,h);
       const left=this.showSidebar?paint((searchSelection && (this.focus==='explorer'||this.focus==='results'||this.focus==='commands')?'› ':'  ')+safe(item),sidebar):'';
-      const source=this.panel==='git-diff'?(this.diffLines?.[i+this.scrollRow]??''):(opened?.buffer.line(i+this.scrollRow)??'');
+      const source=this.panel==='terminal'?(terminalLines?.[i]??''):
+        this.panel==='git-diff'?(this.diffLines?.[i+this.scrollRow]??''):(opened?.buffer.line(i+this.scrollRow)??'');
       const lineno=opened?String(i+1+this.scrollRow).padStart(4)+' │ ':'      ';
-      const right=paint(lineno+safe(source),main);
+      const right=paint(this.panel==='terminal'?safe(source):lineno+safe(source),main);
       const view=activityViewAt(i+3,h);
       const railCell=paint(view ? (this.activeView===view.id ? '▌' : ' ') + '  ' + rail : '',activity);
       lines.push(PANEL+TEAL+railCell+RESTORE+
@@ -521,6 +593,11 @@ export class TerminalWorkbench {
       const row=Math.min(h-6,Math.max(0,b.row-this.scrollRow));
       const col=Math.min(w,Math.max(1,activity+sidebar+2+6+b.column));
       process.stdout.write(`\x1b[${row+4};${col+1}H`+SHOW);
+    } else if(this.panel==='terminal'&&this.terminalSession?.alive){
+      const b=this.terminalSession.screen;
+      const row=Math.min(h-6,Math.max(0,b.y));
+      const col=Math.min(w,Math.max(1,activity+sidebar+2+b.x));
+      process.stdout.write(`\x1b[${row+4};${col+1}H`+SHOW);
     } else process.stdout.write(HIDE);
   }
   close() {
@@ -528,8 +605,12 @@ export class TerminalWorkbench {
     this.closed=true;
     this.commands.dispose();
     if(this.mouseInput)process.stdin.off('data',this.mouseInput);
+    this.inputRouter?.close();
+    if(this.terminalPaintTimer)clearTimeout(this.terminalPaintTimer);
+    this.terminalSession?.close();
     this.workspace.dispose();
-    if(this.handle)process.stdin.off('keypress',this.handle);
+    if(this.handle)this.keyboardInput?.off('keypress',this.handle);
+    this.keyboardInput?.destroy();
     if(this.resize)process.stdout.off('resize',this.resize);
     if(process.stdin.isTTY)process.stdin.setRawMode(false);
     process.stdin.pause();

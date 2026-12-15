@@ -54,3 +54,26 @@ resolution, menu/command contributions, configuration, workbench layouts,
 extension-host APIs and native platform services. Do not mark a feature as
 implemented until its real operation has an end-to-end test. The browser-free
 Node.js release format and TUI Platform protocol remain unchanged.
+
+## Raw Kitty input and native terminal (December 2026)
+
+The runtime now has a **single stdin reader**, `TerminalInputRouter`. It separates
+SGR mouse presses/releases/wheels from keyboard input before passing keyboard
+bytes to readline, which prevents mouse coordinates from appearing in Search.
+Kitty graphics replies and terminal queries are also filtered. Bracketed paste
+is delivered as text without the framing sequences.
+
+The activity-bar Terminal opens an interactive shell inside the same TUI. On
+Linux the launch path uses util-linux `script` to allocate a **real PTY**
+without Electron, Chromium, code-server or a native Node addon. The terminal
+buffer supports common ANSI cursor/erase sequences, keyboard input and shell
+output; rendering remains text-cell based and does not implement full xterm
+emulation, rich SGR colors, PTY cell-size ioctl resizing or mouse reporting to
+terminal applications. The visual viewport adjusts on resize, but complex
+full-screen curses programs may not fit until those capabilities are ported.
+If `script` or the configured shell is not installed, the Terminal panel
+reports its spawn error rather than showing a fake shell.
+
+For user acceptance, test clicks and typing **in Kitty itself**. Automated
+SGR replay and PTY integration tests protect protocol handling, but they are
+not equivalent to a live graphical session on each user's terminal.
