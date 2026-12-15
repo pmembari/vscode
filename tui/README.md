@@ -60,3 +60,18 @@ protocol before suspending Kitty. `--version` also works without a terminal.
 The manual GitHub workflow publishes the prebuilt release. **Committing code
 alone does not publish a release**, and the terminal adapter does not provide
 full desktop VS Code extension-host or debugger support.
+
+## Native Explorer and Search milestone
+
+The terminal adapter now supports a navigable, recursively traversable file
+Explorer (Enter to open a directory or file; Backspace to move to its parent),
+in-workspace text search via Ctrl+F, and Enter to open a matching result at
+its line. Search is bounded (up to 2,000 files, files <= 1 MiB, 100 results)
+and excludes common dependency/cache directories. Symbolic links are never
+followed when walking. Its editor continues to use the original VS Code
+piece-tree buffer. Ctrl+G opens real Git status. Ctrl+Q returns to TUI
+Platform. Rendering remains native ANSI/Kitty with no Electron or code-server.
+
+These are native adapters, **not** a full port of VS Code's original
+service registry, extension host, LSP stack, debug adapter or browser
+workbench. The runtime manifest explicitly reports current functionality.

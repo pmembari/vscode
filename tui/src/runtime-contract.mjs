@@ -18,6 +18,8 @@ export function runtimeInfo() {
       editor: true,
       fileExplorer: true,
       gitStatus: true,
+      recursiveExplorer: true,
+      workspaceSearch: true,
       extensionHost: false,
       codeServer: false,
       electron: false,

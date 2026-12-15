@@ -1,32 +1,28 @@
-// Raw stdin/stdout retained by the parent TUI Platform suspend() handshake.
+// Native terminal presentation. Reuses upstream VS Code's piece-tree document model.
 import { emitKeypressEvents } from 'node:readline';
 import { LocalWorkspace } from './workspace.mjs';
 
-const CLEAR = '\x1b[2J\x1b[H';
-const HIDE = '\x1b[?25l';
-const SHOW = '\x1b[?25h';
-const RESTORE = '\x1b[0m';
-const BG = '\x1b[48;2;16;21;28m';
-const PANEL = '\x1b[48;2;23;29;37m';
-const TEAL = '\x1b[38;2;94;234;212m';
-const DIM = '\x1b[38;2;160;170;184m';
-const WHITE = '\x1b[38;2;229;231;235m';
-
+const CLEAR = '\x1b[2J\x1b[H', HIDE = '\x1b[?25l', SHOW = '\x1b[?25h';
+const RESTORE = '\x1b[0m', BG = '\x1b[48;2;16;21;28m', PANEL = '\x1b[48;2;23;29;37m';
+const TEAL = '\x1b[38;2;94;234;212m', DIM = '\x1b[38;2;160;170;184m', WHITE = '\x1b[38;2;229;231;235m';
 const clip = (value, n) => [...String(value)].slice(0, Math.max(0, n)).join('');
 const paint = (text, width) => clip(text, width).padEnd(width);
 const safe = (value) => String(value).replace(/[\x00-\x1f\x7f-\x9f]/g, ' ');
 
 export class TerminalWorkbench {
-  constructor(workspace) {
-    this.workspace = new LocalWorkspace(workspace);
-    this.focus = 'editor';
+  constructor(root) {
+    this.workspace = new LocalWorkspace(root);
+    this.focus = 'explorer';
     this.panel = 'explorer';
+    this.folder = '.';
     this.files = [];
+    this.results = [];
     this.selected = 0;
-    this.status = 'Ready · Ctrl+O Open · Ctrl+S Save · Ctrl+G Git · Ctrl+Q Back';
+    this.searchQuery = '';
+    this.status = 'Ctrl+O Explorer · Ctrl+F Search · Ctrl+S Save · Ctrl+G Git · Ctrl+Q Back';
     this.closed = false;
-    this.pending = null;
     this.scrollRow = 0;
+    this.sidebarOffset = 0;
   }
   async run() {
     emitKeypressEvents(process.stdin);
@@ -46,36 +42,99 @@ export class TerminalWorkbench {
     }
   }
   async refreshFiles() {
-    this.files = await this.workspace.list();
-    this.selected = Math.min(this.selected, Math.max(0, this.files.length - 1));
+    this.files = await this.workspace.list(this.folder);
+    this.selected = Math.min(this.selected, Math.max(0, this.files.length-1));
+  }
+  async enterExplorer() {
+    const entry = this.files[this.selected];
+    if (!entry) return;
+    const next = this.folder === '.' ? entry.name : this.folder + '/' + entry.name;
+    if (entry.isDirectory()) {
+      this.folder = next;
+      this.selected = 0;
+      this.sidebarOffset = 0;
+      await this.refreshFiles();
+      this.status = 'Explorer: ' + this.folder;
+    } else if (entry.isFile()) {
+      await this.workspace.open(next);
+      this.focus = 'editor';
+      this.status = 'Opened ' + next;
+    }
+  }
+  async parentFolder() {
+    if (this.folder === '.') return;
+    const bits = this.folder.split('/');
+    bits.pop();
+    this.folder = bits.join('/') || '.';
+    this.selected = 0;
+    this.sidebarOffset = 0;
+    await this.refreshFiles();
+  }
+  async runSearch() {
+    this.results = await this.workspace.search(this.searchQuery);
+    this.panel = 'search-results';
+    this.focus = 'results';
+    this.selected = 0;
+    this.sidebarOffset = 0;
+    this.status = this.results.length + ' matching lines · Enter to open · Ctrl+F to search again';
   }
   async keypress(key) {
     if (this.closed || !key) return;
     try {
       if (key.ctrl && key.name === 'q') return this.close();
       if (key.ctrl && key.name === 's') {
-        await this.workspace.save(); this.status='Saved'; return this.repaint();
+        this.status = await this.workspace.save() ? 'Saved' : 'No document open';
+        return this.repaint();
+      }
+      if (key.ctrl && key.name === 'f') {
+        this.panel = 'search-input'; this.focus = 'search'; this.searchQuery = '';
+        this.status = 'Type search text · Enter to search · Esc to cancel';
+        return this.repaint();
+      }
+      if (key.ctrl && key.name === 'o') {
+        this.panel = 'explorer'; this.focus = 'explorer'; this.selected = 0; this.sidebarOffset = 0;
+        return this.repaint();
       }
       if (key.ctrl && key.name === 'r') {
         await this.refreshFiles(); this.status='Explorer refreshed'; return this.repaint();
       }
       if (key.ctrl && key.name === 'g') {
-        this.panel = 'git'; this.status = (await this.workspace.gitStatus()).split('\n').slice(0, 3).join('  ·  ');
+        this.panel = 'git'; this.focus = 'git'; this.gitLines = (await this.workspace.gitStatus()).split('\n');
+        this.status='Git status · Ctrl+O Explorer · Ctrl+F Search';
         return this.repaint();
       }
-      if (key.ctrl && key.name === 'e') { this.panel = 'explorer'; return this.repaint(); }
-      if (key.ctrl && key.name === 'o') { this.focus = 'explorer'; this.panel='explorer'; return this.repaint(); }
-      if (key.name === 'escape') { this.focus = 'editor'; return this.repaint(); }
-      if (this.focus === 'explorer') {
-        if (key.name === 'up') this.selected = Math.max(0, this.selected - 1);
-        if (key.name === 'down') this.selected = Math.min(this.files.length-1, this.selected+1);
-        if (key.name === 'return') {
-          const entry = this.files[this.selected];
-          if (entry?.isFile()) {
-            await this.workspace.open(entry.name); this.focus='editor';
-          } else if(entry) this.status='Directory navigation follows in a later milestone';
+      if (key.name === 'escape') {
+        this.panel = 'explorer';
+        this.focus = this.workspace.opened ? 'editor' : 'explorer';
+        return this.repaint();
+      }
+      if (this.focus === 'search') {
+        if (key.name === 'return') await this.runSearch();
+        else if (key.name === 'backspace') this.searchQuery = this.searchQuery.slice(0,-1);
+        else if (!key.ctrl && !key.meta && key.sequence?.length===1 && key.sequence >= ' ') {
+          this.searchQuery += key.sequence;
         }
-      } else if (this.workspace.opened) {
+        return this.repaint();
+      }
+      if (this.focus === 'explorer' || this.focus === 'results') {
+        const entries = this.focus === 'explorer' ? this.files : this.results;
+        if (key.name === 'up') this.selected = Math.max(0,this.selected-1);
+        else if (key.name === 'down') this.selected = Math.min(Math.max(0,entries.length-1),this.selected+1);
+        else if (key.name === 'backspace' && this.focus==='explorer') await this.parentFolder();
+        else if (key.name === 'return') {
+          if (this.focus==='explorer') await this.enterExplorer();
+          else {
+            const match = this.results[this.selected];
+            if (match) {
+              await this.workspace.open(match.path,match.line);
+              this.focus = 'editor';
+              this.status = 'Opened ' + match.path + ':' + match.line;
+            }
+          }
+        }
+        return this.repaint();
+      }
+      if (this.focus === 'editor' && this.workspace.opened) {
         const b=this.workspace.opened.buffer;
         if(key.name==='up') b.move(-1,0);
         else if(key.name==='down') b.move(1,0);
@@ -92,31 +151,41 @@ export class TerminalWorkbench {
     } catch(error) { this.status='Error: '+safe(error.message); }
     this.repaint();
   }
+  sidebarEntries() {
+    if(this.panel==='search-results') return this.results.map(m=>m.path+':'+m.line+' '+m.preview);
+    if(this.panel==='search-input') return ['Find in files:', this.searchQuery+'█', '', 'Enter: run search', 'Esc: cancel'];
+    if(this.panel==='git') return this.gitLines || ['Loading git status'];
+    return this.files.map(e=>(e.isDirectory()?'▸ ':'  ')+e.name);
+  }
   repaint() {
     if (this.closed) return;
-    const w=Math.max(40, process.stdout.columns||100);
-    const h=Math.max(14, process.stdout.rows||28);
-    const sidebar=Math.min(32,Math.max(20,Math.floor(w*.24)));
+    const w=Math.max(40,process.stdout.columns||100);
+    const h=Math.max(14,process.stdout.rows||28);
+    const sidebar=Math.min(38,Math.max(20,Math.floor(w*.27)));
     const main=w-sidebar-3;
     const opened=this.workspace.opened;
     const lines=[];
-    if (opened) {
+    if(opened) {
       const visible=Math.max(1,h-4);
-      this.scrollRow=Math.max(0, Math.min(this.scrollRow, opened.buffer.row));
-      if (opened.buffer.row >= this.scrollRow + visible) {
-        this.scrollRow=opened.buffer.row-visible+1;
-      }
+      if(opened.buffer.row<this.scrollRow) this.scrollRow=opened.buffer.row;
+      if(opened.buffer.row>=this.scrollRow+visible) this.scrollRow=opened.buffer.row-visible+1;
     } else this.scrollRow=0;
     lines.push(PANEL+TEAL+paint('  VS CODE  /  TERMINAL WORKBENCH',w)+RESTORE);
-    lines.push(PANEL+WHITE+paint('  Explorer  │  Search  │  Source Control  │  Extensions',w)+RESTORE);
+    const label=this.panel==='explorer'?'EXPLORER · '+this.folder:
+      this.panel==='git'?'SOURCE CONTROL':this.panel==='search-input'?'SEARCH':'SEARCH RESULTS';
+    lines.push(PANEL+WHITE+paint('  '+label+'     Ctrl+O Explorer   Ctrl+F Search   Ctrl+G Git',w)+RESTORE);
+    const entries=this.sidebarEntries();
+    const available=Math.max(1,h-4);
+    if(this.selected<this.sidebarOffset)this.sidebarOffset=this.selected;
+    if(this.selected>=this.sidebarOffset+available)this.sidebarOffset=this.selected-available+1;
     for(let i=0;i<h-4;i++){
-      const item=this.files[i];
-      const label=item?(item.isDirectory()?'▸ ':'  ')+safe(item.name):'';
-      const left=paint((i===this.selected?'› ':'  ')+label,sidebar);
+      const n=i+this.sidebarOffset;
+      const item=entries[n]??'';
+      const left=paint((n===this.selected && (this.focus==='explorer'||this.focus==='results')?'› ':'  ')+safe(item),sidebar);
       const source=opened?.buffer.line(i+this.scrollRow)??'';
       const lineno=opened?String(i+1+this.scrollRow).padStart(4)+' │ ':'      ';
       const right=paint(lineno+safe(source),main);
-      lines.push(PANEL+(i===this.selected?TEAL:DIM)+left+RESTORE+BG+WHITE+'│ '+right+RESTORE);
+      lines.push(PANEL+(n===this.selected?TEAL:DIM)+left+RESTORE+BG+WHITE+'│ '+right+RESTORE);
     }
     lines.push(PANEL+TEAL+paint('  '+(opened?(opened.buffer.dirty?'● ':'')+opened.name:'Welcome to VS Code TUI'),w)+RESTORE);
     lines.push(PANEL+DIM+paint('  '+safe(this.status),w)+RESTORE);
@@ -124,9 +193,9 @@ export class TerminalWorkbench {
     if(opened&&this.focus==='editor'){
       const b=opened.buffer;
       const row=Math.min(h-5,Math.max(0,b.row-this.scrollRow));
-      const col=Math.min(main-1,sidebar+3+6+b.column);
+      const col=Math.min(w,Math.max(1,sidebar+3+6+b.column));
       process.stdout.write(`\x1b[${row+3};${col+1}H`+SHOW);
-    }else process.stdout.write(HIDE);
+    } else process.stdout.write(HIDE);
   }
   close() {
     if(this.closed)return;
